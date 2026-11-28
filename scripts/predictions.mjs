@@ -12,8 +12,8 @@ try {
   if (cmd === 'list') {
     const ex = store.excludedIds(), rows = store.listPredictions(Math.min(500, +a || 50));
     for (const p of rows) {
-      const full = store.predictionFor(p.round_id), r = store.getRound(p.round_id);
-      console.log([p.id, p.round_id, p.created_at, r?.tk || full?.input?.ticker || '', `"${(r?.brief || full?.input?.brief || '').trim()}"`, full?.input?.brain || '', full?.input?.member || '-', full?.output?.direction || '', ex.has(p.round_id) ? 'EXCLUDED' : ''].join(' | '));
+      const full = store.predictionFor(p.roundId), r = store.getRound(p.roundId);
+      console.log([p.id, p.roundId, p.createdAt, r?.tk || full?.input?.ticker || '', `"${(r?.brief || full?.input?.brief || '').trim()}"`, full?.input?.brain || '', full?.input?.member || '-', full?.output?.direction || '', ex.has(p.roundId) ? 'EXCLUDED' : ''].join(' | '));
     }
     // rounds saved before the prediction log existed: listed too (they can be graded)
     const logged = new Set(store.predictionRows().map(p => p.round_id)), older = store.listRounds(Math.min(500, +a || 50)).filter(r => !logged.has(r.id));
