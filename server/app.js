@@ -305,7 +305,7 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
     const r = store.getRound(req.params.id);
     if (!r) return res.status(404).json({ error: 'Round not found' });
     // rounds saved before these fields existed: the quote unit and the memo's ceiling come from the round itself
-    const saved = r.tradePlan || tradePlan(r), plan = saved && { ...saved, sourceUnit: saved.sourceUnit ?? r.instrument?.sourceUnit ?? null, ceilingPct: saved.ceilingPct ?? (r.size > 0 ? +(r.size * (r.lev || 1)).toFixed(1) : null) }, native = plan?.currency;
+    const saved = r.tradePlan || tradePlan(r), plan = saved && { ...saved, sourceUnit: saved.sourceUnit ?? r.instrument?.sourceUnit ?? null, ceilingPct: saved.ceilingPct ?? (r.size != null ? +(r.size * (r.lev || 1)).toFixed(1) : null) }, native = plan?.currency;
     const fx = currency && native && currency !== native && market.fx ? await market.fx(native, currency).catch(() => null) : null;
     res.json(positionSize({ plan, account: { equity, currency }, riskPct, fx, profile, ceilingPct: plan?.ceilingPct ?? null, units }));
   }));

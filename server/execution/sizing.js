@@ -51,7 +51,8 @@ function verifiedCosts(profile) {
 /**
  * plan: the round's trade plan (prices in plan.currency, the main unit). account: { equity, currency }. riskPct: risk budget.
  * fx: as in fxFor. profile: an execution profile (lot size, minimum, margin, costs, when verified).
- * ceilingPct: the memo's position ceiling in % of the book (ticket size x leverage), a cap on notional; null for none.
+ * ceilingPct: the memo's position ceiling in % of the book (ticket size x leverage), a cap on notional; 0 allows no position,
+ *   null means the memo set none. Passed as its own argument (a ceilingPct inside plan is not read).
  * units: evaluate this unit count instead of sizing (the same conversions and checks).
  */
 export function positionSize({ plan, account, riskPct = 1, fx = null, profile = null, ceilingPct = null, units: given = null, now = Date.now() }) {
@@ -82,7 +83,8 @@ export function positionSize({ plan, account, riskPct = 1, fx = null, profile = 
     const marginKnown = ['configured', 'observed'].includes(F.margin?.status) && F.margin.value > 0;
     const noLev = down(account.equity / perUnit.entry.account);
     caps.push({ name: 'no leverage', units: noLev, why: marginKnown ? 'Notional up to the account; the broker\'s margin would allow more, not used here.' : 'Margin unknown: notional is kept within the account.' });
-    if (ceilingPct > 0) caps.push({ name: 'memo ceiling', units: down(account.equity * ceilingPct / 100 / perUnit.entry.account), why: `The memo's size: ${ceilingPct}% of the book in notional.` });
+    // a ceiling of 0 allows no position (it is not "no ceiling": that is null)
+    if (ceilingPct != null && ceilingPct >= 0) caps.push({ name: 'memo ceiling', units: down(account.equity * ceilingPct / 100 / perUnit.entry.account), why: `The memo's size: ${ceilingPct}% of the book in notional.` });
     for (const c of caps) if (c.units < units) { units = c.units; basis = c.name; }
     const minOk = ['configured', 'observed'].includes(F.minNotional?.status) && F.minNotional.value > 0;
     if (minOk && units * perUnit.entry.account < F.minNotional.value) { caps.push({ name: 'broker minimum', units: 0, why: `Below the broker's minimum of ${F.minNotional.value} ${acct}.` }); units = 0; basis = 'broker minimum'; }

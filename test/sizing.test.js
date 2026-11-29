@@ -10,6 +10,7 @@ import { createApp } from '../server/app.js';
 import { openStore } from '../server/store/db.js';
 import * as demo from '../server/market/demo.js';
 import { makeCase } from '../server/engine/case.js';
+import { tradePlan as tradePlanOf } from '../server/engine/plan.js';
 
 const NOW = Date.parse('2026-11-30T12:00:00Z'), ON = '2026-11-30';
 // the reported case: Bank Leumi, entry 72.77 ILS, stop 68.71 ILS (4.06 ILS a share), quoted by the source in agorot
@@ -141,4 +142,37 @@ test('API: the size for an account is computed on demand and never written into 
     assert.deepEqual(store.predictionRows(), rows);
     assert.equal(JSON.stringify(store.getRound(r.id)), saved);
   } finally { srv.close(); store.close(); }
+});
+
+// TEST DATA, fixed and synthetic: the reported Leumi plan, a $1,000 account at 1% risk, a rate of 0.301 USD per ILS and the
+// memo's ceiling of 5.8% (2.9% of the book at 2x). Saved straight into an in-memory store: no round is run, no AI is called.
+test('API, the path the room uses: the memo ceiling is enforced; 0 allows nothing; memo, plan and copied text read one result', async () => {
+  let base0; for (let i = 0; i < 300 && !base0; i++) { const c = makeCase(`Brief ${i} on HLXN?`, 'trader'); if (c.call === 'Buy') base0 = c; }
+  const lumi = (o = {}) => { const c = { ...base0, tk: 'LUMI.TA', p: 72.77, stop: 68.71, tgt: 80.2, currency: 'ILS', assetClass: 'stock', instrument: { sourceUnit: 'ILA', type: 'EQUITY' }, size: 2.9, lev: 2, ...o };
+    return { ...c, tradePlan: (o.plan || (x => x))({ ...c.tradePlan, ...tradePlanOf(c) }) }; };
+  const store = openStore(':memory:'), rate = 0.301;
+  const market = { ...demo, fx: async (n, a) => (n === 'ILS' && a === 'USD' ? { rate, inverse: 1 / rate, asOf: Date.now() - 36e5, source: 'SYNTHETIC test rate' } : null) };
+  const srv = createApp({ store, market, openRoom: true, translator: null }).listen(0);
+  await new Promise(r => srv.once('listening', r));
+  const get = id => fetch(`http://127.0.0.1:${srv.address().port}/api/rounds/${id}/size?equity=1000&currency=USD&risk=1&profile=nobroker`).then(r => r.json());
+  try {
+    const s = await get(store.saveRound(lumi()).id);
+    assert.equal(s.status, 'ok');
+    assert.deepEqual([s.units, s.basis], [2, 'memo ceiling'], 'the risk budget alone would allow 8');
+    assert.ok(s.caps.some(c => c.name === 'memo ceiling' && c.units === 2));
+    assert.equal(+s.notional.account.toFixed(2), 43.81);
+    assert.equal(+(s.notional.account / 1000 * 100).toFixed(2), 4.38);
+    assert.deepEqual([s.notional.native, s.risk.native], [145.54, 8.12]);
+    assert.equal(s.fx.rate, rate);
+    // a round saved before plans carried the ceiling: the endpoint takes it from the round (2.9 x 2)
+    const old = await get(store.saveRound(lumi({ plan: p => { const { ceilingPct, ...rest } = p; return rest; } })).id);
+    assert.deepEqual([old.units, old.basis], [2, 'memo ceiling']);
+    // a ceiling of 0 allows no position; it is not read as "no ceiling"
+    const zero = await get(store.saveRound(lumi({ size: 0 })).id);
+    assert.deepEqual([zero.units, zero.status, zero.basis], [0, 'too small', 'memo ceiling']);
+  } finally { srv.close(); store.close(); }
+  // the memo line, the plan's rows, the risk section and the copied text all show the one server result (planSize() = SZ)
+  const room = readFileSync(new URL('../server/views/room.html', import.meta.url), 'utf8');
+  for (const f of ['function szLine', 'function planRows', 'function riskHtml', 'function planText']) assert.match(room.slice(room.indexOf(f), room.indexOf(f) + 400), /planSize\(/, f);
+  assert.doesNotMatch(room, /ACC\*RISK\/100\/|risk\/P\.R|ACC\/P\.entry/, 'no sizing of its own in the page');
 });

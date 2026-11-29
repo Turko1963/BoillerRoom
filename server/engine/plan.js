@@ -81,7 +81,7 @@ export function tradePlan(c) {
     entry: r4(p), entryZone: [r4(p - 0.25 * R), r4(p + 0.25 * R)].sort((a, b) => a - b),
     stop: r4(stop), R: r4(R), riskPct: +(R / p * 100).toFixed(2), target, rr, atr: r4(R / 2),
     // the unit the source quoted in (agorot for Tel Aviv: already divided to shekels), and the memo's ceiling on notional
-    sourceUnit: c.instrument?.sourceUnit || null, ceilingPct: c.size > 0 ? +(c.size * (c.lev || 1)).toFixed(1) : null,
+    sourceUnit: c.instrument?.sourceUnit || null, ceilingPct: c.size != null ? +(c.size * (c.lev || 1)).toFixed(1) : null,
     managed: {
       breakEven: at(RULES.breakEvenAt), partial: at(RULES.partialAt), partialFrac: RULES.partialFrac,
       trailAtr: RULES.trailAtr, trailDistance: r4(RULES.trailAtr * R / 2), timeStop: RULES.timeStop, minProgress: at(RULES.minProgress), maxHold: RULES.maxHold,
