@@ -890,7 +890,9 @@ let mpx=null,mpy=0,G={},W=0,H=0,T=0,last=0,ang=0,pressure=0,pT=0,act=0,actT=0,bu
 const state={},pos={},dpos={},look={},parts=[],lparts=[],shocks=[];let link=null,fly=null,lastPick='';const bub=$('#bub'),rk=$('#rk'),scout=$('#scout'),exh=[];RING.forEach(id=>state[id]='idle');
 function resize(){
   const mobile=innerWidth<=900,app=$('#app');
-  if(mobile){fx.style.inset='auto';fx.style.left='0';fx.style.top=stage.offsetTop+'px';fx.style.height='330px'}else fx.style.cssText='';
+  /* on a phone the canvas covers the top 330px of the stage: placed by the two boxes' real positions (stage.offsetTop counts
+     from a different parent, which put the canvas above the stage and cut the bottom of the sphere) */
+  if(mobile){const op=(fx.offsetParent||document.body).getBoundingClientRect(),st=stage.getBoundingClientRect();fx.style.inset='auto';fx.style.left='0';fx.style.top=(st.top-op.top)+'px';fx.style.height='330px'}else fx.style.cssText='';
   const fr=rect(fx),sr=rect(stage),dpr=Math.min(2,devicePixelRatio||1);
   W=fr.width;H=fr.height;fx.width=Math.round(W*dpr);fx.height=Math.round(H*dpr);c.setTransform(dpr,0,0,dpr,0,0);
   const ox=sr.left-fr.left,oy=sr.top-fr.top;

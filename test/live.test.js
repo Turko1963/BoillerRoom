@@ -244,3 +244,10 @@ test('a coin\'s price time is when it was read, not the opening of its daily can
   const c = await createLive(f).round('Is BTC a buy?', 'trader');
   assert.match(c.sources[0].freshness, /last trade 0 min old/);
 });
+
+test('the live module the server loads (import * as) exposes every provider part the app uses', async () => {
+  const mod = await import('../server/market/live.js');
+  for (const k of ['name', 'movers', 'chart', 'quote', 'round', 'history', 'fullHistory', 'change24h', 'scanSources', 'fx']) assert.ok(mod[k] != null, k);
+  assert.equal(typeof mod.scanSources.prices, 'function');
+  assert.equal(typeof mod.fx, 'function');
+});

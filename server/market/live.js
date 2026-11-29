@@ -457,4 +457,4 @@ export function createLive({ yahoo = yahooApi, binance = binanceApi, sec = secAp
 }
 
 export const live = createLive();
-export const { resolve, round, movers, chart, quote, history, fullHistory, change24h } = live;
+export const { resolve, round, movers, chart, quote, history, fullHistory, change24h, scanSources, fx } = live;
