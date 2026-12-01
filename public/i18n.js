@@ -331,6 +331,7 @@
     ['No opportunity today: {0}.', 'אין הזדמנות היום: {0}.'],
     ['not allowed in a {0} market', 'לא מותר בשוק במצב {0}'],
     ['Above its 50-day ({0}) and 200-day ({1}) averages.', 'מעל הממוצע ל-50 יום ({0}) ול-200 יום ({1}).'], ['Below its 50-day ({0}) and 200-day ({1}) averages.', 'מתחת לממוצע ל-50 יום ({0}) ול-200 יום ({1}).'],
+    ["Signal log: {0} new, {1} in all. Logged after each market's close, once a session, and graded 10 sessions later against the benchmark.", 'יומן האותות: {0} חדשים, {1} בסך הכול. נרשמים אחרי סגירת כל שוק, פעם אחת לכל יום מסחר, ומדורגים 10 ימי מסחר אחר כך מול מדד הייחוס.'],
     ['Scanner: {0} of {1} names', 'סורק: {0} מתוך {1} שמות'], ['Cost: {0}', 'עלות: {0}'], ['Not verified: {0}', 'לא מאומת: {0}'], ['Debate with {0}', 'דיון עם {0}'], ['Left out: {0}', 'הוצאו: {0}'],
     ['AI debates from the scanner today: {0} of {1}, top {2} names only. {3}', 'דיוני AI מהסורק היום: {0} מתוך {1}, רק {2} השמות המובילים. {3}'],
     ['Prices as of {0}. Nothing here is traded or recommended.', 'מחירים נכון ל-{0}. שום דבר כאן לא נסחר ולא מומלץ.'],

@@ -6,6 +6,12 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { hashOf } from '../engine/predictions.js';
+// the signal chain covers these fields (the same as server/engine/signals.js chainRow)
+const sigRow = r => ({ createdAt: r.createdAt, symbol: r.symbol, rule: r.rule, ruleHash: r.ruleHash, side: r.side, allowed: !!r.allowed, regime: r.regime, candleDate: r.candleDate, price: r.price, benchmark: r.benchmark || null, horizon: r.horizon, why: r.why || null });
+const sigHash = hashOf;
+const sigOut = s => ({ id: s.id, createdAt: s.created_at, universe: s.universe, market: s.market, symbol: s.symbol, rule: s.rule, ruleHash: s.rule_hash, side: s.side, allowed: !!s.allowed, regime: s.regime,
+  candleDate: s.candle_date, price: s.price, priceAsOf: s.price_as_of, source: s.source, currency: s.currency, benchmark: s.benchmark, horizon: s.horizon, why: s.why, prevHash: s.prev_hash, hash: s.hash,
+  ...(s.status !== undefined ? { status: s.status, exitDate: s.exit_date, ret: s.ret, benchRet: s.bench_ret, excess: s.excess, cost: s.cost, worst: s.worst } : {}) });
 
 export function openStore(path) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
@@ -139,6 +145,26 @@ export function openStore(path) {
     );
     CREATE TRIGGER IF NOT EXISTS annotations_no_update BEFORE UPDATE ON prediction_annotations BEGIN SELECT RAISE(ABORT, 'annotations are append-only'); END;
     CREATE TRIGGER IF NOT EXISTS annotations_no_delete BEFORE DELETE ON prediction_annotations BEGIN SELECT RAISE(ABORT, 'annotations are append-only'); END;
+    -- the signal log: every stage-1 setup, once per name, rule and session; append-only with a hash chain
+    CREATE TABLE IF NOT EXISTS signals (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      created_at  TEXT NOT NULL,
+      universe    TEXT, market TEXT, symbol TEXT NOT NULL, rule TEXT NOT NULL, rule_hash TEXT NOT NULL, side TEXT NOT NULL,
+      allowed     INTEGER NOT NULL, regime TEXT, candle_date TEXT NOT NULL, price REAL NOT NULL, price_as_of TEXT, source TEXT,
+      currency    TEXT, benchmark TEXT, horizon INTEGER NOT NULL, why TEXT,
+      prev_hash   TEXT NOT NULL, hash TEXT NOT NULL,
+      UNIQUE (symbol, rule, candle_date)
+    );
+    CREATE TRIGGER IF NOT EXISTS signals_no_update BEFORE UPDATE ON signals BEGIN SELECT RAISE(ABORT, 'the signal log is append-only'); END;
+    CREATE TRIGGER IF NOT EXISTS signals_no_delete BEFORE DELETE ON signals BEGIN SELECT RAISE(ABORT, 'the signal log is append-only'); END;
+    -- what each signal did over its horizon: one row per signal, written once
+    CREATE TABLE IF NOT EXISTS signal_outcomes (
+      signal_id   INTEGER PRIMARY KEY,
+      graded_at   TEXT NOT NULL, status TEXT NOT NULL, exit_date TEXT, exit_price REAL,
+      ret REAL, bench_ret REAL, excess REAL, cost REAL, worst REAL
+    );
+    CREATE TRIGGER IF NOT EXISTS signal_outcomes_no_update BEFORE UPDATE ON signal_outcomes BEGIN SELECT RAISE(ABORT, 'signal outcomes are written once'); END;
+    CREATE TRIGGER IF NOT EXISTS signal_outcomes_no_delete BEFORE DELETE ON signal_outcomes BEGIN SELECT RAISE(ABORT, 'signal outcomes are written once'); END;
     -- idempotency: a key the room sends with a brief, so the same request twice gives the same saved round
     CREATE TABLE IF NOT EXISTS round_keys (
       key         TEXT PRIMARY KEY,
@@ -276,6 +302,21 @@ export function openStore(path) {
         .run(roundId, createdAt, e.version, input, output, e.horizon, e.benchmark, prev, hash);
       return { createdAt, hash };
     },
+    // the signal log (server/engine/signals.js): a duplicate (same name, rule, session) is ignored, so the chain is untouched
+    logSignal(r) {
+      if (db.prepare('SELECT 1 FROM signals WHERE symbol = ? AND rule = ? AND candle_date = ?').get(r.symbol, r.rule, r.candleDate)) return false;
+      const prev = db.prepare('SELECT hash FROM signals ORDER BY id DESC LIMIT 1').get()?.hash || 'genesis', hash = sigHash(prev, sigRow(r));
+      db.prepare('INSERT INTO signals (created_at, universe, market, symbol, rule, rule_hash, side, allowed, regime, candle_date, price, price_as_of, source, currency, benchmark, horizon, why, prev_hash, hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(r.createdAt, r.universe, r.market, r.symbol, r.rule, r.ruleHash, r.side, r.allowed ? 1 : 0, r.regime, r.candleDate, r.price, r.priceAsOf || null, r.source || null, r.currency || null, r.benchmark || null, r.horizon, r.why || null, prev, hash);
+      return true;
+    },
+    signalCount: () => db.prepare('SELECT COUNT(*) AS n FROM signals').get().n,
+    signalRows: () => db.prepare('SELECT * FROM signals ORDER BY id').all().map(sigOut),
+    listSignals: (limit = 100) => db.prepare('SELECT s.*, o.status, o.exit_date, o.ret, o.bench_ret, o.excess, o.cost, o.worst FROM signals s LEFT JOIN signal_outcomes o ON o.signal_id = s.id ORDER BY s.id DESC LIMIT ?').all(limit).map(sigOut),
+    gradedSignals: () => db.prepare('SELECT s.*, o.status, o.exit_date, o.ret, o.bench_ret, o.excess, o.cost, o.worst FROM signals s JOIN signal_outcomes o ON o.signal_id = s.id ORDER BY s.id').all().map(sigOut),
+    ungradedSignals: before => db.prepare('SELECT s.* FROM signals s LEFT JOIN signal_outcomes o ON o.signal_id = s.id WHERE o.signal_id IS NULL AND s.candle_date <= ? ORDER BY s.id').all(before).map(sigOut),
+    saveSignalOutcome: o => db.prepare('INSERT OR IGNORE INTO signal_outcomes (signal_id, graded_at, status, exit_date, exit_price, ret, bench_ret, excess, cost, worst) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(o.signalId, o.gradedAt, o.status, o.exitDate ?? null, o.exitPrice ?? null, o.ret ?? null, o.benchRet ?? null, o.excess ?? null, o.cost ?? null, o.worst ?? null),
     // for tests: run a statement directly (the triggers still apply)
     tryRaw: sql => db.exec(sql),
     annotate: (roundId, kind, reason, evidence = null, by = null) => db.prepare('INSERT INTO prediction_annotations (round_id, kind, reason, evidence, by, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(roundId, kind, reason, evidence, by, new Date().toISOString()).lastInsertRowid,

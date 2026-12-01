@@ -1088,7 +1088,7 @@ async function renderScan(){const w=$('#wire');w.innerHTML='<div class="empty"><
   <div class="vleg">${esc(U.name||'')}${U.status==='unverified'?' (list unverified)':''}${U.asOf?' · as of '+esc(U.asOf):''}${U.benchmark?' · benchmark '+esc(U.benchmark):''}. ${esc(U.source||'')}</div>
   ${MK.length?`<div class="vleg">${MK.map(([m,s])=>`<span>${esc(m)}: ${esc(s.state)}</span>`).join(' · ')}</div>`:''}
   ${Object.entries(S.regimes||{}).map(([m,g])=>`<div class="vleg"><b>${esc(m)} market: ${esc(g.label)}</b> · ${esc(g.why||'')}</div>`).join('')}
-  ${S.verdict?`<p class="why"><b>${esc(S.verdict.text)}</b></p>`:''}<div class="vleg">${esc(S.note)}</div>
+  ${S.verdict?`<p class="why"><b>${esc(S.verdict.text)}</b></p>`:''}${S.log?`<div class="vleg">Signal log: ${S.log.logged} new, ${S.log.total} in all. Logged after each market's close, once a session, and graded 10 sessions later against the benchmark.</div>`:''}<div class="vleg">${esc(S.note)}</div>
   <div class="vleg">AI debates from the scanner today: ${B.usedToday} of ${B.aiPerDay}, top ${B.topN} names only. ${esc(B.note)}</div>
   ${S.candidates.map(c=>`<div class="sc"><b>${c.rank}. ${esc(c.symbol)}</b> ${esc(c.name)}<i>${c.basis==='measured'?'Measured':'Unverified'}</i>${c.watched?'<i>Watch list</i>':''}
     ${(c.setups||[]).map(x=>`<small><b>${esc(x.rule)}</b><i>${x.allowed?'Allowed':'Blocked'}</i> ${esc(x.why)}${x.allowed?'':` <span>(${esc(x.blockedBy)})</span>`}</small>`).join('')}

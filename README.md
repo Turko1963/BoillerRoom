@@ -359,6 +359,16 @@ See `docs/audit.md` for the full flow. In short, and all of it visible in the De
 - **Debate:** only the top N (`SCAN_TOP_N`, default 3), only when a person clicks. A debate from the scanner with an AI
   brain counts against a daily budget (`SCAN_AI_BUDGET`, default 3; shown on the page; 429 when used up). Rules is free.
 
+### Opportunity engine (in progress)
+- **Universes:** `core`, `us-large` and `ta35`, files in `server/universes/` with their source, date and status. A list
+  marked unverified says so on the page.
+- **Stage 1:** six frozen rules (breakout, pullback, relative strength, gap-and-hold, oversold, breakdown), allowed or
+  blocked by the regime of each market (from SPY, TA-35, BTC). With nothing allowed: "No opportunity today" and why.
+- **Signal log:** every setup, once per name, rule and completed session, append-only with a hash chain; graded 10 sessions
+  later against the benchmark after assumed costs. Per rule version: sample size, hit rate, win and loss, expectancy with a
+  95% interval, drawdown. A rule whose interval is wholly below the benchmark after 30 signals is demoted (blocked).
+  `GET /api/signals`, `/api/signals/stats`, `/api/signals/verify`. The server scans every universe every 4 hours.
+
 ## Trade plan
 
 Every round carries `round.tradePlan` (`server/engine/plan.js`): what a person, or another agent at the broker, needs to

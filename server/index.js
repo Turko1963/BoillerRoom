@@ -4,6 +4,9 @@ import { openStore } from './store/db.js';
 import * as demoMarket from './market/demo.js';
 import * as liveMarket from './market/live.js';
 import { evaluate } from './engine/scoreboard.js';
+import { gradeSignals, clockScan, ruleStats, demotedRules } from './engine/signals.js';
+import { scan } from './engine/scanner.js';
+import { listUniverses, universeFor } from './universes/index.js';
 import { existsSync } from 'node:fs';
 
 // Optional .env file (see .env.example). Real environment variables win.
@@ -48,6 +51,17 @@ const server = createApp({ store, market, broker }).listen(PORT, HOST, () => {
 const grade = () => evaluate({ store, market }).then(r => r.graded && console.log(`[scoreboard] graded ${r.graded} call(s)`)).catch(e => console.warn('[scoreboard]', e.message));
 setTimeout(grade, 60e3).unref();
 setInterval(grade, 30 * 60e3).unref();
+
+// the signal log's clock (live market only; SIGNAL_SCANS=off stops it): grade due signals every 30 minutes, and scan every
+// universe every 4 hours. No AI and no paid source: Yahoo's free daily data. Only completed sessions are logged.
+if (market.name === 'live' && market.scanSources && process.env.SIGNAL_SCANS !== 'off') {
+  const gradeS = () => gradeSignals({ store, market }).then(r => (r.graded || r.noData) && console.log(`[signals] graded ${r.graded}, no data ${r.noData}`)).catch(e => console.warn('[signals]', e.message));
+  const tick = () => clockScan({ store, market, scan, universes: listUniverses().map(u => universeFor(u.id)), demotedFrom: () => demotedRules(ruleStats(store.gradedSignals())) })
+    .then(r => console.log('[signals]', r.map(x => x.error ? `${x.universe}: ${x.error}` : `${x.universe}: +${x.logged}`).join(', '))).catch(e => console.warn('[signals]', e.message));
+  setTimeout(() => { gradeS(); tick(); }, 2 * 60e3).unref();
+  setInterval(gradeS, 30 * 60e3).unref();
+  setInterval(tick, 4 * 3600e3).unref();
+}
 
 const shutdown = () => server.close(() => { store.close(); process.exit(0); });
 process.on('SIGTERM', shutdown);

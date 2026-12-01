@@ -84,6 +84,13 @@ Keep that contract. If you change the shape of the round, update the frontend in
   (sources injected; `market.scanSources` in live.js), `GET /api/scan`, the watch list, and the AI budget (`scan_debates`).
   `test/scanner.test.js`; acceptance tests 1-9 in `test/acceptance.test.js` (shared live fakes in `test/fakes.js`).
 
+- Opportunity engine (scanner): universes in `server/universes/*.json` (source, date, status; `?universe=`), stage-1 rules in
+  `server/engine/setups.js` (frozen: id@version hashed, `rules-frozen.json`, `npm run rules:release`; never edit a released
+  rule, add a version), the regime per market and `ALLOWED`. The signal log (`server/engine/signals.js`, tables `signals`
+  and `signal_outcomes`, append-only): completed sessions only, once per name, rule and session, graded 10 sessions forward
+  against the benchmark after assumed costs; `ruleStats`, `demotedRules`. The clock in `server/index.js` (SIGNAL_SCANS=off
+  stops it). Tests: universes, setups, signals.
+
 ## Running in a Claude Code cloud session
 
 Outbound HTTPS goes through a proxy there, and Node's fetch only uses it with `NODE_USE_ENV_PROXY=1`:

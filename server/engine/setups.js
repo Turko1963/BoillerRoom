@@ -110,10 +110,11 @@ export function regimeOf(bench, { vix = null } = {}) {
 }
 
 /** The setups a name shows, each marked allowed or not by the regime (a blocked setup is kept, with the reason). */
-export function setupsFor(f, regime, rules = RULES) {
+export function setupsFor(f, regime, rules = RULES, demoted = {}) {
   if (!f) return [];
   return rules.map(r => { const hit = r.evaluate(f, r.params); if (!hit) return null;
-    const allowed = (ALLOWED[regime?.label] || []).includes(r.id);
-    return { rule: r.key, hash: r.hash, side: r.side, what: r.what, why: hit.why, numbers: hit.numbers, allowed, blockedBy: allowed ? null : `not allowed in a ${regime?.label || 'unknown'} market`, edge: 'not yet measured' };
+    const inRegime = (ALLOWED[regime?.label] || []).includes(r.id), d = demoted[r.key], allowed = inRegime && !d;
+    const blockedBy = !inRegime ? `not allowed in a ${regime?.label || 'unknown'} market` : d ? `demoted: ${d.n} graded signals, ${d.expectancy}% a signal against the benchmark (95%: ${d.interval[0]} to ${d.interval[1]})` : null;
+    return { rule: r.key, hash: r.hash, side: r.side, what: r.what, why: hit.why, numbers: hit.numbers, allowed, blockedBy, edge: d ? 'below the benchmark' : 'not yet measured' };
   }).filter(Boolean);
 }

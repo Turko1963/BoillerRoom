@@ -20,6 +20,7 @@ import { evaluate as evaluateExecution } from './execution/evaluate.js';
 import { listProfiles, profileFor } from './execution/profiles.js';
 import { positionSize } from './execution/sizing.js';
 import { scan, symbolsOf, settingsOf, SYMBOL } from './engine/scanner.js';
+import { logScan, ruleStats, demotedRules, verifySignals, SIGNAL } from './engine/signals.js';
 import { universeFor, listUniverses, DEFAULT_UNIVERSE } from './universes/index.js';
 import * as claudeAi from './ai/claude.js';
 import * as geminiAi from './ai/gemini.js';
@@ -279,10 +280,17 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
     }
     const typed = req.query.symbols != null, watch = store.watchlist().map(w => w.symbol), key = [pid, typed ? 'typed' : universe?.id || 'custom', symbols.join(','), watch.join(',')].join('/'), hit = scanCache.get(key);
     if (hit && Date.now() - hit.at < 5 * 60e3) return res.json({ ...hit.out, budget: budget(), cached: true });
-    const out = await scan({ symbols, sources, profile, watch, settings: settingsOf(), universe: typed ? null : universe });
+    const out = await scan({ symbols, sources, profile, watch, settings: settingsOf(), universe: typed ? null : universe, demoted: demotedRules(ruleStats(store.gradedSignals())) });
+    // every scan feeds the signal log (completed sessions only, once per name, rule and session)
+    out.log = logScan(store, out);
     scanCache.set(key, { at: Date.now(), out });
     res.json({ ...out, budget: budget() });
   }));
+  // the signal log: latest entries, the per-rule record, and the chain check
+  api.get('/signals', (req, res) => res.json({ signals: store.listSignals(Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 100))), total: store.signalCount() }));
+  api.get('/signals/stats', (req, res) => { const st = ruleStats(store.gradedSignals()); res.json({ rules: st, demoted: Object.keys(demotedRules(st)), horizon: SIGNAL.horizon, minSample: SIGNAL.minSample, total: store.signalCount(),
+    note: 'Forward results only: each signal was logged before its outcome existed. Excess return against the benchmark after assumed costs (hypothetical, not a net result).' }); });
+  api.get('/signals/verify', (req, res) => res.json(verifySignals(store.signalRows())));
   api.get('/scan/universes', (req, res) => res.json({ universes: listUniverses(), default: process.env.SCAN_UNIVERSE ? 'custom' : DEFAULT_UNIVERSE }));
   api.get('/watchlist', (req, res) => res.json({ watchlist: store.watchlist() }));
   api.post('/watchlist', (req, res) => {

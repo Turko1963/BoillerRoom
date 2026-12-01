@@ -55,7 +55,7 @@ export function scanCost(profile) {
 }
 
 /** One name through the cheap stage: { candidate } or { excluded: { symbol, why } }. */
-export async function screen(symbol, sources, { profile = null, now = Date.now(), settings = SCAN, watched = false, bench = null, regime = null } = {}) {
+export async function screen(symbol, sources, { profile = null, now = Date.now(), settings = SCAN, watched = false, bench = null, regime = null, demoted = {} } = {}) {
   const px = await Promise.resolve(sources.prices(symbol)).catch(e => ({ error: e.message }));
   if (!px || px.error || !px.candles?.length) return { excluded: { symbol, why: `No price data (${px?.error || 'no candles'}).` } };
   const crypto = px.kind === 'crypto', c = px.candles;
@@ -93,7 +93,7 @@ export async function screen(symbol, sources, { profile = null, now = Date.now()
     news: { n: fresh.length, source: 'Yahoo Finance news', readAt: iso(now) }
   };
   // stage 1 setups: frozen rules on the candles, each allowed or blocked by the market's regime
-  const setups = setupsFor(features(c, bench), regime);
+  const setups = setupsFor(features(c, bench), regime, RULES, demoted);
   return { candidate: {
     setups, market: marketOf({ kind: px.kind, symbol }),
     symbol, name: px.name || symbol, nameHe: TASE_NAMES[symbol]?.he || null, kind: px.kind, currency: px.currency || 'USD', price: px.price, asOf: iso(px.asOf), watched, data,
@@ -108,7 +108,7 @@ export async function screen(symbol, sources, { profile = null, now = Date.now()
  * The whole cheap stage over a list. sources: { prices(sym), summary(sym)?, news(sym)? } (injected, so tests never touch the
  * network). The same company listed twice (a Tel Aviv share and its New York twin) is kept once, the more traded listing.
  */
-export async function scan({ symbols, sources, profile = null, now = Date.now(), settings = SCAN, watch = [], concurrency = 6, universe = null }) {
+export async function scan({ symbols, sources, profile = null, now = Date.now(), settings = SCAN, watch = [], concurrency = 6, universe = null, demoted = {} }) {
   const all = [...new Set([...symbols, ...watch].map(s => String(s).toUpperCase()))].filter(s => SYMBOL.test(s)), list = all.slice(0, settings.maxSymbols);
   // the regime of each market in the list, from its benchmark (the universe's own for its market)
   const mk = s => marketOf({ kind: CRYPTO.has(s) ? 'crypto' : 'stock', symbol: s }), markets = [...new Set(list.map(mk))];
@@ -122,7 +122,7 @@ export async function scan({ symbols, sources, profile = null, now = Date.now(),
   const results = new Array(list.length);
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(concurrency, list.length) }, async () => { while (next < list.length) { const i = next++, R = regimes[mk(list[i])];
-    results[i] = await screen(list[i], sources, { profile, now, settings, watched: watch.includes(list[i]), bench: R?.candles || null, regime: R }); } }));
+    results[i] = await screen(list[i], sources, { profile, now, settings, watched: watch.includes(list[i]), bench: R?.candles || null, regime: R, demoted }); } }));
   const excluded = results.filter(r => r.excluded).map(r => r.excluded).concat(all.slice(settings.maxSymbols).map(symbol => ({ symbol, why: `Over the ${settings.maxSymbols} names a scan reads.` })));
   // dedupe dual listings: one entry per company
   const byKey = new Map();
