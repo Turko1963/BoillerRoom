@@ -1,0 +1,37 @@
+TA-35 Index constituents (35 companies)
+Source: Tel Aviv Stock Exchange (TASE) official site, index composition page, data as of 01/12/2026
+ELBIT SYSTEMS (אלביט מערכות) | ticker: ESLT | security no: 1081124
+TEVA (טבע) | ticker: TEVA | security no: 629014
+LEUMI (לאומי) | ticker: LUMI | security no: 604611
+POALIM (פועלים) | ticker: POLI | security no: 662577
+TOWER (טאואר) | ticker: TSEM | security no: 1082379
+PHOENIX (הפניקס) | ticker: PHOE | security no: 767012
+DISCOUNT (דיסקונט א) | ticker: DSCT | security no: 691212
+NOVA (נובה) | ticker: NVMI | security no: 1084557
+MIZRAHI TEFAHOT (מזרחי טפחות) | ticker: MZTF | security no: 695437
+ENLIGHT ENERGY (אנלייט אנרגיה) | ticker: ENLT | security no: 720011
+PALO ALTO (פאלו אלטו) | ticker: CYBR | security no: 1236736
+HAREL (הראל השקעות) | ticker: HARL | security no: 585018
+BEZEQ (בזק) | ticker: BEZQ | security no: 230011
+CLAL INSURANCE (כלל עסקי ביטוח) | ticker: CLIS | security no: 224014
+OPC ENERGY (או פי סי אנרגיה) | ticker: OPCE | security no: 1141571
+NICE (נייס) | ticker: NICE | security no: 273011
+ORMAT TECHNO (אורמת טכנו) | ticker: ORA | security no: 1134402
+AZRIELI GROUP (עזריאלי קבוצה) | ticker: AZRG | security no: 1119478
+NEXT VISION (נקסט ויז'ן) | ticker: NXSN | security no: 1176593
+NAVITAS PTRO PU (נאוויטס פטר יהש) | ticker: NVPT | security no: 1141969
+BIG (ביג) | ticker: BIG | security no: 1097260
+TASE (הבורסה לניע בתא) | ticker: TASE | security no: 1159029
+MEGA OR (מגה אור) | ticker: MGOR | security no: 1104488
+MIGDAL INSUR. (מגדל ביטוח) | ticker: MGDL | security no: 1081165
+FIBI BANK (בינלאומי) | ticker: FIBI | security no: 593038
+MENORA MIV HLD (מנורה מב החז) | ticker: MMHD | security no: 566018
+ICL (איי.סי.אל) | ticker: ICL | security no: 281014
+CAMTEK (קמטק) | ticker: CAMT | security no: 1095264
+MELISRON (מליסרון) | ticker: MLSR | security no: 323014
+NEWMED ENERG PU (ניו-מד אנרג יהש) | ticker: NWMD | security no: 475020
+DORAL ENERGY (דוראל אנרגיה) | ticker: DORL | security no: 1166768
+EL AL (אל על) | ticker: ELAL | security no: 1087824
+STRAUSS GROUP (שטראוס) | ticker: STRS | security no: 746016
+DELEK GROUP (דלק קבוצה) | ticker: DLEKG | security no: 1084128
+SHAPIR ENG (שפיר הנדסה) | ticker: SPEN | security no: 1133875

@@ -90,3 +90,12 @@ test('API: the scan takes a universe; an unknown one is refused; the picker list
     assert.deepEqual([l.body.default, l.body.universes.length], ['core', 4]);
   } finally { srv.close(); store.close(); }
 });
+
+test('the verified TA-35 list matches the TASE extract kept next to it, row for row', async () => {
+  const { readFileSync } = await import('node:fs'), u = universeFor('ta35');
+  const src = readFileSync(new URL('../server/universes/' + u.sourceFile, import.meta.url), 'utf8'), rows = [...src.matchAll(/ticker: (\S+) \| security no: (\d+)/g)];
+  assert.match(src, /TA-35 Index constituents \(35 companies\)/);
+  assert.match(src, /data as of 01\/12\/2026/);
+  assert.deepEqual(rows.map(r => r[1] + '.TA'), u.symbols);
+  assert.ok(rows.every(r => u.securityNumbers[r[1] + '.TA'] === r[2]));
+});
