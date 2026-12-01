@@ -221,7 +221,7 @@
     'No broker: no costs applied; the real loss at the stop is higher by the costs.': 'אין ברוקר: לא הוחלו עלויות; ההפסד האמיתי בסטופ גבוה יותר בגובה העלויות.',
     'A stop is not a cap on the loss: a price can gap past it, and slippage adds to it.': 'סטופ אינו תקרה להפסד: המחיר יכול לקפוץ מעליו, והחלקה מוסיפה עליו.',
     'no leverage': 'בלי מינוף', 'memo ceiling': 'תקרת המזכר', 'broker minimum': 'מינימום הברוקר',
-    'Scan again': 'סרוק שוב', '(list unverified)': '(רשימה לא מאומתת)', 'Core list': 'רשימת הליבה', 'US large caps (S&P 500 / Nasdaq 100, liquid)': 'מניות גדולות בארה"ב (S&P 500 / נאסד"ק 100, נזילות)', 'TA-35': 'ת"א 35', 'Tel Aviv large caps (TA-35 candidates)': 'מניות גדולות בתל אביב (מועמדות לת"א 35)',
+    'Scan again': 'סרוק שוב', '(list unverified)': '(רשימה לא מאומתת)', 'Core list': 'רשימת הליבה', 'US large caps (S&P 500 / Nasdaq 100, liquid)': 'מניות גדולות בארה"ב (S&P 500 / נאסד"ק 100, נזילות)', 'TA-35': 'ת"א 35', 'Tel Aviv large caps (unverified)': 'מניות גדולות בתל אביב (לא מאומת)',
     'open': 'פתוח', 'closed (not yet open)': 'סגור (טרם נפתח)', 'closed (session over)': 'סגור (המסחר הסתיים)', 'always open': 'פתוח תמיד', 'unknown': 'לא ידוע',
     'market closed: the price is the last close': 'השוק סגור: המחיר הוא הסגירה האחרונה', 'session hours unknown': 'שעות המסחר לא ידועות', 'earnings date unavailable': 'מועד הדוח לא זמין', 'time of the price unknown': 'זמן המחיר לא ידוע',
     'Allowed': 'מותר', 'Blocked': 'חסום', 'Edge not yet measured: a setup is a reason to look, not a forecast.': 'היתרון עוד לא נמדד: מבנה הוא סיבה לבדוק, לא תחזית.',

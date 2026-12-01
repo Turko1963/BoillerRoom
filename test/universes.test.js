@@ -22,11 +22,14 @@ const sources = (over = {}) => ({
 
 test('universe files: each says what it holds, where it came from and whether it is verified', () => {
   const ids = listUniverses().map(u => u.id).sort();
-  assert.deepEqual(ids, ['core', 'ta35', 'us-large']);
+  assert.deepEqual(ids, ['core', 'ta-large', 'ta35', 'us-large']);
   assert.ok(listUniverses().every(u => u.source && u.status && u.n > 0 && !('symbols' in u)), 'the picker gets no symbol lists');
   const ta = universeFor('ta35');
-  assert.deepEqual([ta.status, ta.market, ta.currency, ta.benchmark, ta.asOf], ['unverified', 'TASE', 'ILS', 'TA35.TA', null], 'not checked against TASE yet: labelled so');
-  assert.ok(ta.symbols.every(s => s.endsWith('.TA')));
+  // verified against TASE's TA-35 composition of 2026-12-01 (supplied by the owner): 35 names, each with its security number
+  assert.deepEqual([ta.status, ta.market, ta.currency, ta.benchmark, ta.asOf, ta.symbols.length], ['verified', 'TASE', 'ILS', 'TA35.TA', '2026-12-01', 35]);
+  assert.ok(ta.symbols.every(s => s.endsWith('.TA') && /^\d+$/.test(ta.securityNumbers[s])));
+  assert.match(ta.source, /TASE official site/);
+  assert.equal(universeFor('ta-large').status, 'unverified', 'the wider list stays labelled unverified');
   const us = universeFor('us-large');
   assert.deepEqual([us.status, us.market, us.currency], ['unverified', 'US', 'USD']);
   assert.match(us.asOf, /^\d{4}-\d{2}-\d{2}$/, 'a static list carries its date');
@@ -49,10 +52,10 @@ test('the market state comes from the session the exchange reports: open, not ye
 test('a Tel Aviv scan: every data point with its time and source, shekels from agorot, Hebrew names, market state, flags', async () => {
   const u = universeFor('ta35'), syms = u.symbols.slice(0, 3);
   const out = await scan({ symbols: syms, sources: sources({ [syms[1]]: { priceAge: 45 * 60e3 }, [syms[2]]: { session: null } }), universe: u, now: NOW });
-  assert.deepEqual([out.universe.id, out.universe.status, out.universe.currency, out.universe.benchmark], ['ta35', 'unverified', 'ILS', 'TA35.TA']);
+  assert.deepEqual([out.universe.id, out.universe.status, out.universe.currency, out.universe.benchmark], ['ta35', 'verified', 'ILS', 'TA35.TA']);
   assert.equal(out.markets.TASE.state, 'open');
   const [a, b, c] = syms.map(s => out.candidates.find(k => k.symbol === s));
-  assert.equal(a.nameHe, 'לאומי', 'the Hebrew name from the Tel Aviv table');
+  assert.equal(a.nameHe, 'אלביט', 'the Hebrew name from the Tel Aviv table');
   assert.deepEqual([a.data.price.source, a.data.price.unit, a.data.price.sourceUnit, a.data.price.ageMinutes], ['Yahoo Finance', 'ILS', 'ILA', 5]);
   assert.equal(a.data.price.asOf, new Date(NOW - 5 * 60e3).toISOString());
   assert.ok(a.data.candles.last && a.data.candles.source && a.data.candles.n === 120);
@@ -78,12 +81,12 @@ test('API: the scan takes a universe; an unknown one is refused; the picker list
   try {
     const ta = await get('/scan?universe=ta35');
     assert.equal(ta.status, 200);
-    assert.deepEqual([ta.body.universe.id, ta.body.universe.status], ['ta35', 'unverified']);
+    assert.deepEqual([ta.body.universe.id, ta.body.universe.status], ['ta35', 'verified']);
     assert.ok(ta.body.candidates.every(k => k.symbol.endsWith('.TA') && k.data.price.source));
     assert.equal((await get('/scan')).body.universe.id, 'core', 'the default is the original list');
     assert.equal((await get('/scan?universe=sp9000')).status, 400);
     assert.equal((await get('/scan?symbols=AAA,BBB')).body.universe.id, 'custom', 'a typed list is labelled as such');
     const l = await get('/scan/universes');
-    assert.deepEqual([l.body.default, l.body.universes.length], ['core', 3]);
+    assert.deepEqual([l.body.default, l.body.universes.length], ['core', 4]);
   } finally { srv.close(); store.close(); }
 });

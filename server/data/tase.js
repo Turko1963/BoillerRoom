@@ -43,6 +43,13 @@ const LIST = [
   ['ISCD.TA', null, ['Isracard'], ['ישראכרט']],
   ['ELAL.TA', null, ['El Al'], ['אל על']],
   ['FTAL.TA', null, ['Fattal'], ['פתאל']],
+  // added with TASE's TA-35 list of 2026-12-01
+  ['CYBR.TA', 'PANW', ['Palo Alto', 'Palo Alto Networks'], ['פאלו אלטו']],
+  ['NXSN.TA', null, ['Next Vision', 'NextVision'], ["נקסט ויז'ן", 'נקסט ויזן']],
+  ['NVPT.TA', null, ['Navitas', 'Navitas Petroleum'], ['נאוויטס', 'נאויטס']],
+  ['TASE.TA', null, ['Tel Aviv Stock Exchange Ltd'], ['הבורסה לניירות ערך']],
+  ['MGOR.TA', null, ['Mega Or'], ['מגה אור']],
+  ['DORL.TA', null, ['Doral', 'Doral Energy'], ['דוראל', 'דוראל אנרגיה']],
   ['TA35.TA', null, ['TA-35', 'TA 35', 'Tel Aviv 35'], ['תל אביב 35', 'ת"א 35', 'תא 35']]
 ];
 // US companies and coins by their Hebrew name, so a Hebrew brief finds them too
