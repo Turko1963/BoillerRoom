@@ -8,6 +8,7 @@
 import { preflight, cleanExternal, freshnessOf, LIMITS } from './checks.js';
 import { counterpart, NAMES as TASE_NAMES } from '../data/tase.js';
 import { universeFor, DEFAULT_UNIVERSE } from '../universes/index.js';
+import { features, setupsFor, regimeOf, RULES } from './setups.js';
 
 // The universe: an explicit list, changed here or with SCAN_UNIVERSE (comma separated), plus the person's watch list.
 // Liquid US shares and funds, the larger Tel Aviv shares, and the two largest coins.
@@ -41,6 +42,7 @@ export function sessionState(session, crypto, now = Date.now()) {
 const mean = a => a.reduce((t, v) => t + v, 0) / (a.length || 1);
 
 // the same rule as the live provider: a two or three letter suffix is an exchange (BMW.DE); one letter is a US class share (BRK.B)
+const BENCH = { US: 'SPY', TASE: 'TA35.TA', CRYPTO: 'BTC' }, CRYPTO = new Set(['BTC', 'ETH', 'SOL', 'XRP', 'BNB', 'DOGE', 'ADA']);
 const marketOf = k => (k.kind === 'crypto' ? 'CRYPTO' : /\.TA$/.test(k.symbol) ? 'TASE' : /\.[A-Z]{2,3}$/.test(k.symbol) ? 'OTHER' : 'US');
 
 /** Cost of a round trip under a profile, before any position exists (commission both ways plus the spread), or unknown. */
@@ -53,7 +55,7 @@ export function scanCost(profile) {
 }
 
 /** One name through the cheap stage: { candidate } or { excluded: { symbol, why } }. */
-export async function screen(symbol, sources, { profile = null, now = Date.now(), settings = SCAN, watched = false } = {}) {
+export async function screen(symbol, sources, { profile = null, now = Date.now(), settings = SCAN, watched = false, bench = null, regime = null } = {}) {
   const px = await Promise.resolve(sources.prices(symbol)).catch(e => ({ error: e.message }));
   if (!px || px.error || !px.candles?.length) return { excluded: { symbol, why: `No price data (${px?.error || 'no candles'}).` } };
   const crypto = px.kind === 'crypto', c = px.candles;
@@ -90,7 +92,10 @@ export async function screen(symbol, sources, { profile = null, now = Date.now()
     earnings: crypto ? null : sum ? { date: ed ? iso(ed) : null, source: 'Yahoo Finance calendar', readAt: iso(now) } : { date: null, source: 'Yahoo Finance calendar', status: 'unavailable', why: 'the source did not answer: an earnings date may be missing from this scan' },
     news: { n: fresh.length, source: 'Yahoo Finance news', readAt: iso(now) }
   };
+  // stage 1 setups: frozen rules on the candles, each allowed or blocked by the market's regime
+  const setups = setupsFor(features(c, bench), regime);
   return { candidate: {
+    setups, market: marketOf({ kind: px.kind, symbol }),
     symbol, name: px.name || symbol, nameHe: TASE_NAMES[symbol]?.he || null, kind: px.kind, currency: px.currency || 'USD', price: px.price, asOf: iso(px.asOf), watched, data,
     measured: { dayPct: r2(day), weekPct: week == null ? null : r2(week), dailyVolPct: r2(vol), moveVsUsual: r2(z), tradedPerDay: Math.round(traded), tradedUnit: crypto ? 'USDT' : 'USD (shekels converted at 3.5)' },
     catalysts, basis, hypothesis, attention, cost: scanCost(profile),
@@ -105,9 +110,19 @@ export async function screen(symbol, sources, { profile = null, now = Date.now()
  */
 export async function scan({ symbols, sources, profile = null, now = Date.now(), settings = SCAN, watch = [], concurrency = 6, universe = null }) {
   const all = [...new Set([...symbols, ...watch].map(s => String(s).toUpperCase()))].filter(s => SYMBOL.test(s)), list = all.slice(0, settings.maxSymbols);
+  // the regime of each market in the list, from its benchmark (the universe's own for its market)
+  const mk = s => marketOf({ kind: CRYPTO.has(s) ? 'crypto' : 'stock', symbol: s }), markets = [...new Set(list.map(mk))];
+  const benchFor = m => (universe?.benchmark && universe.market === m ? universe.benchmark : BENCH[m] || null);
+  const vix = markets.includes('US') && sources.vix ? await Promise.resolve(sources.vix()).catch(() => null) : null;
+  const regimes = Object.fromEntries(await Promise.all(markets.map(async m => {
+    const b = benchFor(m), px = b ? await Promise.resolve(sources.prices(b)).catch(() => null) : null;
+    const g = px?.candles?.length ? regimeOf(px.candles, { vix: m === 'US' ? vix : null }) : { label: 'unknown', why: b ? `No data for the benchmark ${b}.` : 'No benchmark for this market.', allowed: [] };
+    return [m, { ...g, benchmark: b, candles: px?.candles || null, source: px ? `${px.source || 'Yahoo Finance'} daily candles of ${b}, last ${iso(px.candles?.at(-1)?.t)}` : null }];
+  })));
   const results = new Array(list.length);
   let next = 0;
-  await Promise.all(Array.from({ length: Math.min(concurrency, list.length) }, async () => { while (next < list.length) { const i = next++; results[i] = await screen(list[i], sources, { profile, now, settings, watched: watch.includes(list[i]) }); } }));
+  await Promise.all(Array.from({ length: Math.min(concurrency, list.length) }, async () => { while (next < list.length) { const i = next++, R = regimes[mk(list[i])];
+    results[i] = await screen(list[i], sources, { profile, now, settings, watched: watch.includes(list[i]), bench: R?.candles || null, regime: R }); } }));
   const excluded = results.filter(r => r.excluded).map(r => r.excluded).concat(all.slice(settings.maxSymbols).map(symbol => ({ symbol, why: `Over the ${settings.maxSymbols} names a scan reads.` })));
   // dedupe dual listings: one entry per company
   const byKey = new Map();
@@ -117,7 +132,12 @@ export async function scan({ symbols, sources, profile = null, now = Date.now(),
     else { const [keep, drop] = prev.measured.tradedPerDay >= k.measured.tradedPerDay ? [prev, k] : [k, prev]; keep.alsoListed = drop.symbol; byKey.set(key, keep); excluded.push({ symbol: drop.symbol, why: `The same company as ${keep.symbol}, which trades more.` }); }
   }
   // measured hypotheses first, then by attention; the top N are the only ones offered for an AI debate
-  const ranked = [...byKey.values()].sort((a, b) => (a.basis === b.basis ? b.attention - a.attention : a.basis === 'measured' ? -1 : 1)).map((k, i) => ({ ...k, rank: i + 1, debate: i < settings.topN }));
+  const allowedN = k => k.setups.filter(s => s.allowed).length;
+  const ranked = [...byKey.values()].sort((a, b) => (allowedN(b) - allowedN(a)) || (a.basis === b.basis ? b.attention - a.attention : a.basis === 'measured' ? -1 : 1)).map((k, i) => ({ ...k, rank: i + 1, debate: i < settings.topN }));
+  // never force an idea: with no allowed setup anywhere, the answer is no opportunity, and why
+  const withSetup = ranked.filter(k => allowedN(k) > 0), blocked = ranked.filter(k => !allowedN(k) && k.setups.length);
+  const verdict = withSetup.length ? { status: 'setups', n: withSetup.length, text: `${withSetup.length} name${withSetup.length === 1 ? '' : 's'} with a setup the market allows. Edge not yet measured: a setup is a reason to look, not a forecast.` }
+    : { status: 'none', text: `No opportunity today: ${blocked.length ? `${blocked.reduce((t, k) => t + k.setups.length, 0)} setup${blocked.reduce((t, k) => t + k.setups.length, 0) === 1 ? '' : 's'} on ${blocked.length} name${blocked.length === 1 ? '' : 's'}, none allowed in ${Object.entries(regimes).map(([m, g]) => `a ${g.label} ${m} market`).join(' and ')}` : 'no name shows a setup'}.` };
   return {
     asOf: new Date(now).toISOString(),
     universe: universe ? { id: universe.id, name: universe.name, market: universe.market, currency: universe.currency, benchmark: universe.benchmark, status: universe.status, asOf: universe.asOf, source: universe.source, why: universe.why, n: all.length }
@@ -125,6 +145,8 @@ export async function scan({ symbols, sources, profile = null, now = Date.now(),
     // each market in the scan, by its state now (from the first name's session, as the exchange reports it)
     markets: Object.fromEntries([...byKey.values()].reduce((m, k) => (m.has(marketOf(k)) ? m : m.set(marketOf(k), k.data.session)), new Map())),
     profile: profile ? { id: profile.id, name: profile.name } : null,
+    regimes: Object.fromEntries(Object.entries(regimes).map(([m, { candles, ...g }]) => [m, g])),
+    rules: RULES.map(r => ({ rule: r.key, hash: r.hash, side: r.side, what: r.what })), verdict,
     candidates: ranked, excluded, topN: settings.topN,
     limits: { minDollarVolume: LIMITS.minDollarVolume, catalystDays: settings.catalystDays, newsHours: settings.newsHours },
     note: 'Ranked by attention (how unusual, and whether a dated catalyst from a named source explains it), not by expected return. Not a recommendation; nothing here is traded.'

@@ -1086,9 +1086,12 @@ async function renderScan(){const w=$('#wire');w.innerHTML='<div class="empty"><
   const U=S.universe,MK=Object.entries(S.markets||{});
   w.innerHTML=`<div class="scanv"><h3>Scanner: ${S.candidates.length} of ${U.n} names</h3><div><button class="scanb" id="scanb">Scan again</button><select class="scanb" id="scanu" aria-label="Which list to scan"></select></div>
   <div class="vleg">${esc(U.name||'')}${U.status==='unverified'?' (list unverified)':''}${U.asOf?' · as of '+esc(U.asOf):''}${U.benchmark?' · benchmark '+esc(U.benchmark):''}. ${esc(U.source||'')}</div>
-  ${MK.length?`<div class="vleg">${MK.map(([m,s])=>`<span>${esc(m)}: ${esc(s.state)}</span>`).join(' · ')}</div>`:''}<div class="vleg">${esc(S.note)}</div>
+  ${MK.length?`<div class="vleg">${MK.map(([m,s])=>`<span>${esc(m)}: ${esc(s.state)}</span>`).join(' · ')}</div>`:''}
+  ${Object.entries(S.regimes||{}).map(([m,g])=>`<div class="vleg"><b>${esc(m)} market: ${esc(g.label)}</b> · ${esc(g.why||'')}</div>`).join('')}
+  ${S.verdict?`<p class="why"><b>${esc(S.verdict.text)}</b></p>`:''}<div class="vleg">${esc(S.note)}</div>
   <div class="vleg">AI debates from the scanner today: ${B.usedToday} of ${B.aiPerDay}, top ${B.topN} names only. ${esc(B.note)}</div>
   ${S.candidates.map(c=>`<div class="sc"><b>${c.rank}. ${esc(c.symbol)}</b> ${esc(c.name)}<i>${c.basis==='measured'?'Measured':'Unverified'}</i>${c.watched?'<i>Watch list</i>':''}
+    ${(c.setups||[]).map(x=>`<small><b>${esc(x.rule)}</b><i>${x.allowed?'Allowed':'Blocked'}</i> ${esc(x.why)}${x.allowed?'':` <span>(${esc(x.blockedBy)})</span>`}</small>`).join('')}
     <p>${esc(c.hypothesis)}</p>${c.catalysts.map(k=>`<small>${esc(k.what)}: ${esc(k.source)}, ${esc(k.kind==='earnings'?k.when:t(k.when))}</small>`).join('')}
     <small>Today ${c.measured.dayPct}% (${c.measured.moveVsUsual}× a usual day); about $${c.measured.tradedPerDay>=1e9?(c.measured.tradedPerDay/1e9).toFixed(1)+'bn':Math.max(1,Math.round(c.measured.tradedPerDay/1e6))+'m'} traded a day</small>${c.data?`<small>Price as of ${esc(t(c.data.price.asOf))} · ${esc(c.data.price.source)} · market ${esc(c.data.session.state)}${c.data.flags.map(f=>`<span> · ${esc(f)}</span>`).join('')}</small>`:''}<small>Cost: ${esc(c.cost.text)}</small><small>Not verified: ${c.unverified.map(u=>`<span>${esc(u)}</span>`).join('; ')}</small>
     ${c.debate?`<button class="scanb" data-scan="${esc(c.symbol)}"${ai&&!B.left?' disabled':''}>Debate with ${esc(brainOf(BRAIN).label)}</button>`:''}<button class="scanb" data-watch="${esc(c.symbol)}">${c.watched?'Remove from watch list':'Watch'}</button></div>`).join('')}
