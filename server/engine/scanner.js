@@ -5,18 +5,18 @@
 //   2. an AI debate, only on the top N, only when a person clicks, within a daily budget shown on the page
 // The ranking is attention (how unusual, with what evidence), never an expected value, and never a recommendation.
 // External text (headlines) is data: headlines that give orders are dropped and listed.
-import { preflight, cleanExternal, LIMITS } from './checks.js';
-import { counterpart } from '../data/tase.js';
+import { preflight, cleanExternal, freshnessOf, LIMITS } from './checks.js';
+import { counterpart, NAMES as TASE_NAMES } from '../data/tase.js';
+import { universeFor, DEFAULT_UNIVERSE } from '../universes/index.js';
 
 // The universe: an explicit list, changed here or with SCAN_UNIVERSE (comma separated), plus the person's watch list.
 // Liquid US shares and funds, the larger Tel Aviv shares, and the two largest coins.
-export const UNIVERSE = {
-  list: ['AAPL', 'MSFT', 'NVDA', 'AMZN', 'GOOGL', 'META', 'TSLA', 'AVGO', 'AMD', 'NFLX', 'JPM', 'V', 'XOM', 'LLY', 'UNH', 'COST', 'WMT', 'PLTR', 'INTC', 'BA',
-    'SPY', 'QQQ', 'LUMI.TA', 'POLI.TA', 'TEVA.TA', 'ESLT.TA', 'NICE.TA', 'ICL.TA', 'BTC', 'ETH'],
-  why: 'Large, liquid names where a plan\'s prices can hold; a short list keeps the free data sources within their limits.'
-};
+// The lists themselves are files in server/universes/ (each with its source, date and status); this is the default one.
+const CORE = universeFor(DEFAULT_UNIVERSE);
+export const UNIVERSE = { list: CORE.symbols, why: CORE.why };
 export const SCAN = {
-  maxSymbols: 40,      // per scan, to stay within the free sources' rate limits
+  maxSymbols: 120,     // per scan, to stay within the free sources' rate limits (a universe file can hold more; the rest are listed as left out)
+  delayedMin: 20,      // an open market's price older than this is flagged as delayed beyond the usual 15 to 20 minutes
   topN: 3,             // how many of the ranked names may go to an AI debate
   aiPerDay: 3,         // AI debates started from the scanner per day (each is a paid model call); Rules debates are free
   catalystDays: 14,    // an earnings date this many days ahead counts as a catalyst
@@ -26,8 +26,22 @@ export const symbolsOf = (env = process.env) => (env.SCAN_UNIVERSE ? env.SCAN_UN
 export const settingsOf = (env = process.env) => ({ ...SCAN, topN: +env.SCAN_TOP_N || SCAN.topN, aiPerDay: env.SCAN_AI_BUDGET != null && env.SCAN_AI_BUDGET !== '' ? Math.max(0, +env.SCAN_AI_BUDGET || 0) : SCAN.aiPerDay });
 export const SYMBOL = /^[A-Z0-9]{1,6}([.-][A-Z]{1,3})?$/;
 
-const FX_ILS = 3.5, r2 = v => +v.toFixed(2);
+const FX_ILS = 3.5, r2 = v => +v.toFixed(2), iso = t => (t ? new Date(t).toISOString() : null);
+
+/**
+ * The market's state for this name, from the session the exchange itself reports through the data source (holidays, half
+ * days and the Tel Aviv week included): no weekday or hour rules here. Coins trade around the clock.
+ */
+export function sessionState(session, crypto, now = Date.now()) {
+  if (crypto) return { state: 'always open', start: null, end: null, tz: 'UTC', source: 'coins trade around the clock' };
+  if (!session?.start || !session?.end) return { state: 'unknown', start: null, end: null, tz: null, source: 'no session reported' };
+  const state = now < session.start ? 'closed (not yet open)' : now >= session.end ? 'closed (session over)' : 'open';
+  return { state, start: iso(session.start), end: iso(session.end), tz: session.tz || null, source: 'the exchange session as Yahoo Finance reports it' };
+}
 const mean = a => a.reduce((t, v) => t + v, 0) / (a.length || 1);
+
+// the same rule as the live provider: a two or three letter suffix is an exchange (BMW.DE); one letter is a US class share (BRK.B)
+const marketOf = k => (k.kind === 'crypto' ? 'CRYPTO' : /\.TA$/.test(k.symbol) ? 'TASE' : /\.[A-Z]{2,3}$/.test(k.symbol) ? 'OTHER' : 'US');
 
 /** Cost of a round trip under a profile, before any position exists (commission both ways plus the spread), or unknown. */
 export function scanCost(profile) {
@@ -66,8 +80,18 @@ export async function screen(symbol, sources, { profile = null, now = Date.now()
   const hypothesis = catalysts.length ? `${catalysts[0].kind === 'earnings' ? catalysts[0].what : `A headline from the last ${settings.newsHours} hours names it`}: the room can test whether it moves ${symbol}.`
     : unusual ? `An unusual move (${r2(day)}% today, ${r2(Math.abs(z))}× its usual day) with no dated catalyst found: cause unknown.` : 'Nothing unusual found today.';
   const attention = r2(Math.min(3, Math.abs(z)) + (catalysts.some(k => k.kind === 'earnings') ? 1 : 0) + Math.min(1, fresh.length * 0.25) + (watched ? 0.5 : 0));
+  const src = px.source || (crypto ? 'Binance' : 'Yahoo Finance'), session = sessionState(px.session, crypto, now), ageMin = px.asOf ? Math.max(0, Math.round((now - px.asOf) / 60e3)) : null;
+  const flags = [...(!crypto && !sum && sources.summary ? ['earnings date unavailable'] : []), ...(session.state === 'unknown' ? ['session hours unknown'] : []), ...(session.state.startsWith('closed') ? ['market closed: the price is the last close'] : []),
+    ...(session.state === 'open' && ageMin != null && ageMin > settings.delayedMin ? [`price ${ageMin} min old while the market is open`] : []), ...(px.asOf ? [] : ['time of the price unknown'])];
+  const data = {
+    price: { value: px.price, unit: px.currency || null, sourceUnit: px.sourceUnit || px.currency || null, asOf: iso(px.asOf), ageMinutes: ageMin, source: src, freshness: freshnessOf(px.asOf, px.session, crypto, now) },
+    candles: { n: c.length, first: iso(c[0]?.t), last: iso(c.at(-1)?.t), source: src, what: 'daily candles: the measured figures are computed from them' },
+    session, flags,
+    earnings: crypto ? null : sum ? { date: ed ? iso(ed) : null, source: 'Yahoo Finance calendar', readAt: iso(now) } : { date: null, source: 'Yahoo Finance calendar', status: 'unavailable', why: 'the source did not answer: an earnings date may be missing from this scan' },
+    news: { n: fresh.length, source: 'Yahoo Finance news', readAt: iso(now) }
+  };
   return { candidate: {
-    symbol, name: px.name || symbol, kind: px.kind, currency: px.currency || 'USD', price: px.price, asOf: px.asOf ? new Date(px.asOf).toISOString() : null, watched,
+    symbol, name: px.name || symbol, nameHe: TASE_NAMES[symbol]?.he || null, kind: px.kind, currency: px.currency || 'USD', price: px.price, asOf: iso(px.asOf), watched, data,
     measured: { dayPct: r2(day), weekPct: week == null ? null : r2(week), dailyVolPct: r2(vol), moveVsUsual: r2(z), tradedPerDay: Math.round(traded), tradedUnit: crypto ? 'USDT' : 'USD (shekels converted at 3.5)' },
     catalysts, basis, hypothesis, attention, cost: scanCost(profile),
     unverified: ['direction: not decided until a debate', ...(profile && profile.id !== 'nobroker' && scanCost(profile).status === 'unknown' ? ['costs under the selected broker'] : []), ...(catalysts.length ? [] : ['the cause of the move'])],
@@ -79,7 +103,7 @@ export async function screen(symbol, sources, { profile = null, now = Date.now()
  * The whole cheap stage over a list. sources: { prices(sym), summary(sym)?, news(sym)? } (injected, so tests never touch the
  * network). The same company listed twice (a Tel Aviv share and its New York twin) is kept once, the more traded listing.
  */
-export async function scan({ symbols, sources, profile = null, now = Date.now(), settings = SCAN, watch = [], concurrency = 6 }) {
+export async function scan({ symbols, sources, profile = null, now = Date.now(), settings = SCAN, watch = [], concurrency = 6, universe = null }) {
   const all = [...new Set([...symbols, ...watch].map(s => String(s).toUpperCase()))].filter(s => SYMBOL.test(s)), list = all.slice(0, settings.maxSymbols);
   const results = new Array(list.length);
   let next = 0;
@@ -95,7 +119,12 @@ export async function scan({ symbols, sources, profile = null, now = Date.now(),
   // measured hypotheses first, then by attention; the top N are the only ones offered for an AI debate
   const ranked = [...byKey.values()].sort((a, b) => (a.basis === b.basis ? b.attention - a.attention : a.basis === 'measured' ? -1 : 1)).map((k, i) => ({ ...k, rank: i + 1, debate: i < settings.topN }));
   return {
-    asOf: new Date(now).toISOString(), universe: { n: all.length, why: UNIVERSE.why }, profile: profile ? { id: profile.id, name: profile.name } : null,
+    asOf: new Date(now).toISOString(),
+    universe: universe ? { id: universe.id, name: universe.name, market: universe.market, currency: universe.currency, benchmark: universe.benchmark, status: universe.status, asOf: universe.asOf, source: universe.source, why: universe.why, n: all.length }
+      : { id: 'custom', name: 'Custom list', status: 'unverified', n: all.length, why: UNIVERSE.why },
+    // each market in the scan, by its state now (from the first name's session, as the exchange reports it)
+    markets: Object.fromEntries([...byKey.values()].reduce((m, k) => (m.has(marketOf(k)) ? m : m.set(marketOf(k), k.data.session)), new Map())),
+    profile: profile ? { id: profile.id, name: profile.name } : null,
     candidates: ranked, excluded, topN: settings.topN,
     limits: { minDollarVolume: LIMITS.minDollarVolume, catalystDays: settings.catalystDays, newsHours: settings.newsHours },
     note: 'Ranked by attention (how unusual, and whether a dated catalyst from a named source explains it), not by expected return. Not a recommendation; nothing here is traded.'

@@ -20,6 +20,7 @@ import { evaluate as evaluateExecution } from './execution/evaluate.js';
 import { listProfiles, profileFor } from './execution/profiles.js';
 import { positionSize } from './execution/sizing.js';
 import { scan, symbolsOf, settingsOf, SYMBOL } from './engine/scanner.js';
+import { universeFor, listUniverses, DEFAULT_UNIVERSE } from './universes/index.js';
 import * as claudeAi from './ai/claude.js';
 import * as geminiAi from './ai/gemini.js';
 
@@ -268,17 +269,21 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
     if (!sources) return res.status(400).json({ error: 'The scanner needs live market data: demo companies are fictional' });
     const pid = String(req.query.profile || 'nobroker'), profile = profileFor(pid);
     if (!profile) return res.status(400).json({ error: 'Unknown execution profile' });
-    let symbols = symbolsOf();
+    // a universe file (?universe=core|us-large|ta35...), or a typed list (?symbols=); SCAN_UNIVERSE still sets a custom default
+    const uid = req.query.universe != null ? String(req.query.universe) : null, universe = uid ? universeFor(uid) : process.env.SCAN_UNIVERSE ? null : universeFor(DEFAULT_UNIVERSE);
+    if (uid && !universe) return res.status(400).json({ error: `Unknown universe: choose one of ${listUniverses().map(u => u.id).join(', ')}` });
+    let symbols = universe ? universe.symbols : symbolsOf();
     if (req.query.symbols != null) {
       symbols = String(req.query.symbols).split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
       if (!symbols.length || symbols.length > settingsOf().maxSymbols || symbols.some(s => !SYMBOL.test(s))) return res.status(400).json({ error: `symbols must be 1 to ${settingsOf().maxSymbols} tickers, comma separated` });
     }
-    const watch = store.watchlist().map(w => w.symbol), key = [pid, symbols.join(','), watch.join(',')].join('/'), hit = scanCache.get(key);
+    const typed = req.query.symbols != null, watch = store.watchlist().map(w => w.symbol), key = [pid, typed ? 'typed' : universe?.id || 'custom', symbols.join(','), watch.join(',')].join('/'), hit = scanCache.get(key);
     if (hit && Date.now() - hit.at < 5 * 60e3) return res.json({ ...hit.out, budget: budget(), cached: true });
-    const out = await scan({ symbols, sources, profile, watch, settings: settingsOf() });
+    const out = await scan({ symbols, sources, profile, watch, settings: settingsOf(), universe: typed ? null : universe });
     scanCache.set(key, { at: Date.now(), out });
     res.json({ ...out, budget: budget() });
   }));
+  api.get('/scan/universes', (req, res) => res.json({ universes: listUniverses(), default: process.env.SCAN_UNIVERSE ? 'custom' : DEFAULT_UNIVERSE }));
   api.get('/watchlist', (req, res) => res.json({ watchlist: store.watchlist() }));
   api.post('/watchlist', (req, res) => {
     const symbol = String(req.body?.symbol || '').trim().toUpperCase(), note = req.body?.note;

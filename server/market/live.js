@@ -448,7 +448,7 @@ export function createLive({ yahoo = yahooApi, binance = binanceApi, sec = secAp
   /** What the scanner's cheap stage reads (no AI): prices with their time, the earnings date, recent headlines. */
   const scanSources = {
     prices: async k => { const ins = MAJORS.has(k) ? crypto(k) : stock(k), c = await prices(ins);
-      return { kind: ins.kind, name: c.name, price: c.price, candles: c.candles, asOf: c.asOf || c.candles.at(-1).t, type: ins.kind === 'crypto' ? 'CRYPTO' : c.type, exchange: ins.kind === 'crypto' ? 'Binance' : c.exchange, currency: ins.kind === 'crypto' ? 'USD' : c.currency || ins.currency }; },
+      return { kind: ins.kind, name: c.name, price: c.price, candles: c.candles, asOf: c.asOf || c.candles.at(-1).t, session: c.session || null, sourceUnit: c.sourceUnit || null, source: ins.kind === 'crypto' ? 'Binance' : 'Yahoo Finance', type: ins.kind === 'crypto' ? 'CRYPTO' : c.type, exchange: ins.kind === 'crypto' ? 'Binance' : c.exchange, currency: ins.kind === 'crypto' ? 'USD' : c.currency || ins.currency }; },
     summary: k => yahoo.summary(stock(k).yahoo),
     news: k => yahoo.news(MAJORS.has(k) ? COINS[k] || k : tase.isTase(k) ? tase.NAMES[k]?.en || k.replace('.TA', '') : k, 6)
   };

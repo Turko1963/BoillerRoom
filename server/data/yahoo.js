@@ -7,10 +7,18 @@ import { getJSON, SourceError } from './http.js';
 // A plain UA works; a full desktop-browser string without the other browser headers gets 429.
 const UA = 'Mozilla/5.0';
 const BASE = 'https://query2.finance.yahoo.com';
-let session = null; // { cookie, crumb, exp }
+let session = null, starting = null, refused = null; // { cookie, crumb, exp }; the session being started, shared; the last refusal
 
-async function getSession(force) {
-  if (!force && session && session.exp > Date.now()) return session;
+// one session request at a time: a scan's first calls run in parallel, and many crumb requests at once are refused
+function getSession(force) {
+  if (!force && session && session.exp > Date.now()) return Promise.resolve(session);
+  // refused (usually 429): wait a minute before asking again, instead of asking once per call
+  if (refused && Date.now() - refused.at < 60e3) return Promise.reject(refused.error);
+  if (!starting) starting = startSession().then(s => { refused = null; return s; }, e => { refused = { at: Date.now(), error: e }; throw e; }).finally(() => { starting = null; });
+  return starting;
+}
+
+async function startSession() {
   let cookie = '';
   try {
     const r = await fetch('https://fc.yahoo.com', { headers: { 'User-Agent': UA }, redirect: 'manual', signal: AbortSignal.timeout(10000) });
@@ -41,7 +49,8 @@ async function ypost(path, body, ttl) {
 
 async function yget(path, { ttl = 60e3, crumb = false } = {}) {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const s = await getSession(attempt > 0);
+    // daily prices need no crumb: when Yahoo refuses a session, they are asked for without one
+    const s = await getSession(attempt > 0).catch(e => { if (crumb) throw e; return { cookie: '', crumb: '' }; });
     const url = BASE + path + (crumb ? `${path.includes('?') ? '&' : '?'}crumb=${encodeURIComponent(s.crumb)}` : '');
     try {
       return await getJSON(url, { source: 'Yahoo Finance', ttl, headers: { 'User-Agent': UA, Cookie: s.cookie } });

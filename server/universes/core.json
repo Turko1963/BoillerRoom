@@ -1,0 +1,8 @@
+{
+  "id": "core", "name": "Core list", "market": "MIXED", "currency": null, "benchmark": null,
+  "status": "verified", "asOf": "2026-11-28",
+  "source": "The scanner's original hand-picked list (server/engine/scanner.js), unchanged: large US names, the larger Tel Aviv shares, BTC and ETH.",
+  "why": "Large, liquid names where a plan's prices can hold; a short list keeps the free data sources within their limits.",
+  "symbols": ["AAPL","MSFT","NVDA","AMZN","GOOGL","META","TSLA","AVGO","AMD","NFLX","JPM","V","XOM","LLY","UNH","COST","WMT","PLTR","INTC","BA",
+    "SPY","QQQ","LUMI.TA","POLI.TA","TEVA.TA","ESLT.TA","NICE.TA","ICL.TA","BTC","ETH"]
+}

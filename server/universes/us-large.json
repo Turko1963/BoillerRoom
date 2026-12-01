@@ -1,0 +1,12 @@
+{
+  "id": "us-large", "name": "US large caps (S&P 500 / Nasdaq 100, liquid)", "market": "US", "currency": "USD", "benchmark": "SPY",
+  "status": "unverified", "asOf": "2026-12-01",
+  "source": "Prepared by hand from public index lists, not checked against S&P's or Nasdaq's official constituents (MMC removed on 2026-12-01: Yahoo no longer knows the symbol). Refresh by hand, with the date.",
+  "why": "The most traded US names: a plan's prices can hold, and a scan stays within the free data sources' limits.",
+  "symbols": ["AAPL","MSFT","NVDA","AMZN","GOOGL","META","AVGO","TSLA","BRK.B","LLY","JPM","V","UNH","XOM","MA","COST","HD","PG","JNJ","ABBV",
+    "WMT","NFLX","BAC","CRM","ORCL","KO","MRK","CVX","AMD","PEP","ADBE","TMO","LIN","ACN","MCD","CSCO","ABT","WFC","DIS","INTU",
+    "QCOM","TXN","IBM","AMGN","CAT","GE","PM","VZ","ISRG","NOW","CMCSA","UBER","AMAT","SPGI","GS","NEE","RTX","PFE","HON","T",
+    "LOW","UNP","BKNG","MS","PLTR","ELV","BLK","SCHW","SYK","LMT","DE","ADP","MDT","C","BA","MU","PANW","ANET","LRCX","KLAC",
+    "ADI","SBUX","GILD","CB","REGN","VRTX","MDLZ","BMY","CI","SO","DUK","MO","ZTS","CRWD","ABNB","SNPS","CDNS","MAR","ORLY",
+    "CMG","PYPL","MRVL","INTC","SPY","QQQ"]
+}
