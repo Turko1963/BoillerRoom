@@ -93,9 +93,11 @@ export async function screen(symbol, sources, { profile = null, now = Date.now()
     news: { n: fresh.length, source: 'Yahoo Finance news', readAt: iso(now) }
   };
   // stage 1 setups: frozen rules on the candles, each allowed or blocked by the market's regime
-  const setups = setupsFor(features(c, bench), regime, RULES, demoted);
+  const F = features(c, bench), setups = setupsFor(F, regime, RULES, demoted);
+  // for the risk engine: the volatility unit, the sector, and 60 daily returns for correlation (_rets is dropped before output)
+  const _rets = c.slice(-61).map((k, i, a) => (i ? Math.log(k.c / a[i - 1].c) : null)).slice(1);
   return { candidate: {
-    setups, market: marketOf({ kind: px.kind, symbol }),
+    setups, market: marketOf({ kind: px.kind, symbol }), levels: F ? { atr: r2(F.atr), atrPct: r2(F.atrPct) } : null, sector: sum?.sector || null, _rets,
     symbol, name: px.name || symbol, nameHe: TASE_NAMES[symbol]?.he || null, kind: px.kind, currency: px.currency || 'USD', price: px.price, asOf: iso(px.asOf), watched, data,
     measured: { dayPct: r2(day), weekPct: week == null ? null : r2(week), dailyVolPct: r2(vol), moveVsUsual: r2(z), tradedPerDay: Math.round(traded), tradedUnit: crypto ? 'USDT' : 'USD (shekels converted at 3.5)' },
     catalysts, basis, hypothesis, attention, cost: scanCost(profile),

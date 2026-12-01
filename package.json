@@ -15,7 +15,8 @@
     "backtest:management": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning scripts/backtest-management.mjs",
     "members": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning scripts/members.mjs",
     "predictions": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning scripts/predictions.mjs",
-    "rules:release": "node scripts/release-rules.mjs"
+    "rules:release": "node scripts/release-rules.mjs",
+    "engine": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning scripts/engine.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",

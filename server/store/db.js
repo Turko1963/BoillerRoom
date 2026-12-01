@@ -165,6 +165,12 @@ export function openStore(path) {
     );
     CREATE TRIGGER IF NOT EXISTS signal_outcomes_no_update BEFORE UPDATE ON signal_outcomes BEGIN SELECT RAISE(ABORT, 'signal outcomes are written once'); END;
     CREATE TRIGGER IF NOT EXISTS signal_outcomes_no_delete BEFORE DELETE ON signal_outcomes BEGIN SELECT RAISE(ABORT, 'signal outcomes are written once'); END;
+    -- small server settings (the engine's paper account and its limits)
+    CREATE TABLE IF NOT EXISTS settings (
+      key         TEXT PRIMARY KEY,
+      value       TEXT NOT NULL,
+      updated_at  TEXT NOT NULL
+    );
     -- idempotency: a key the room sends with a brief, so the same request twice gives the same saved round
     CREATE TABLE IF NOT EXISTS round_keys (
       key         TEXT PRIMARY KEY,
@@ -317,6 +323,8 @@ export function openStore(path) {
     ungradedSignals: before => db.prepare('SELECT s.* FROM signals s LEFT JOIN signal_outcomes o ON o.signal_id = s.id WHERE o.signal_id IS NULL AND s.candle_date <= ? ORDER BY s.id').all(before).map(sigOut),
     saveSignalOutcome: o => db.prepare('INSERT OR IGNORE INTO signal_outcomes (signal_id, graded_at, status, exit_date, exit_price, ret, bench_ret, excess, cost, worst) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(o.signalId, o.gradedAt, o.status, o.exitDate ?? null, o.exitPrice ?? null, o.ret ?? null, o.benchRet ?? null, o.excess ?? null, o.cost ?? null, o.worst ?? null),
+    setting: key => { const v = db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value; return v == null ? null : JSON.parse(v); },
+    setSetting: (key, value) => db.prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at').run(key, JSON.stringify(value), new Date().toISOString()),
     // for tests: run a statement directly (the triggers still apply)
     tryRaw: sql => db.exec(sql),
     annotate: (roundId, kind, reason, evidence = null, by = null) => db.prepare('INSERT INTO prediction_annotations (round_id, kind, reason, evidence, by, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(roundId, kind, reason, evidence, by, new Date().toISOString()).lastInsertRowid,

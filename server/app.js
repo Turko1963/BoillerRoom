@@ -21,6 +21,7 @@ import { listProfiles, profileFor } from './execution/profiles.js';
 import { positionSize } from './execution/sizing.js';
 import { scan, symbolsOf, settingsOf, SYMBOL } from './engine/scanner.js';
 import { logScan, ruleStats, demotedRules, verifySignals, SIGNAL } from './engine/signals.js';
+import { assessIdeas, accountFrom, LIMITS as RISK_LIMITS, EXITS } from './engine/risk.js';
 import { universeFor, listUniverses, DEFAULT_UNIVERSE } from './universes/index.js';
 import * as claudeAi from './ai/claude.js';
 import * as geminiAi from './ai/gemini.js';
@@ -283,9 +284,30 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
     const out = await scan({ symbols, sources, profile, watch, settings: settingsOf(), universe: typed ? null : universe, demoted: demotedRules(ruleStats(store.gradedSignals())) });
     // every scan feeds the signal log (completed sessions only, once per name, rule and session)
     out.log = logScan(store, out);
+    // the risk engine: each allowed idea against the hard rules on the paper account, with its risk in the account's currency
+    const acct = store.setting('engine.account');
+    if (acct) {
+      const r = await assessIdeas(out.candidates, { account: acct, book: [], fxFor: market.fx ? (n, a) => market.fx(n, a) : async () => null });
+      for (const k of out.candidates) if (r.ideas[k.symbol]) k.risk = r.ideas[k.symbol];
+      out.risk = { account: { equity: acct.equity, currency: acct.currency }, limits: acct.limits, paused: r.paused, macroEvents: r.macroEvents, book: r.book, exits: EXITS,
+        pass: Object.values(r.ideas).filter(x => x.status === 'pass').length, blocked: Object.values(r.ideas).filter(x => x.status !== 'pass').length };
+    } else out.risk = { account: null, why: 'No paper account is set on the server: ideas have no size or risk in currency. Set one with npm run engine -- account <equity> <currency>.' };
+    for (const k of out.candidates) delete k._rets;
     scanCache.set(key, { at: Date.now(), out });
     res.json({ ...out, budget: budget() });
   }));
+  // roles: a trader or an admin can change things; openRoom (tests only) acts as an admin
+  const trade = openRoom ? (req, res, next) => { req.who ??= { role: 'admin', member: { name: 'test' } }; next(); } : auth.requireRole('trader', 'admin');
+  const admin = openRoom ? trade : auth.requireRole('admin');
+  const who = req => req.who?.member?.name || req.who?.role || 'member';
+  // the engine's paper account: read by anyone in the room, set by a trader or an admin, within the hard bounds
+  api.get('/engine/account', (req, res) => res.json({ account: store.setting('engine.account'), limits: RISK_LIMITS, exits: EXITS }));
+  api.put('/engine/account', trade, (req, res) => {
+    const a = accountFrom(req.body);
+    if (!a.ok) return res.status(400).json({ error: a.errors.join('; ') });
+    store.setSetting('engine.account', { ...a.account, setBy: who(req) });
+    res.json({ account: store.setting('engine.account') });
+  });
   // the signal log: latest entries, the per-rule record, and the chain check
   api.get('/signals', (req, res) => res.json({ signals: store.listSignals(Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 100))), total: store.signalCount() }));
   api.get('/signals/stats', (req, res) => { const st = ruleStats(store.gradedSignals()); res.json({ rules: st, demoted: Object.keys(demotedRules(st)), horizon: SIGNAL.horizon, minSample: SIGNAL.minSample, total: store.signalCount(),
@@ -349,10 +371,7 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
 
   /* ---------- the broker (cTrader, demo): viewers see it, traders and admins send, admins connect ---------- */
   // tests pass a broker built on a fake client; without one the routes answer that the broker is not set up
-  const trade = openRoom ? (req, res, next) => { req.who ??= { role: 'admin', member: { name: 'test' } }; next(); } : auth.requireRole('trader', 'admin');
-  const admin = openRoom ? trade : auth.requireRole('admin');
   const brk = (req, res, next) => (broker ? next() : res.status(503).json({ error: 'The broker link is not set up on this server' }));
-  const who = req => req.who?.member?.name || req.who?.role || 'member';
   const fail = (res, e) => (e.status ? res.status(e.status).json({ error: e.message, ...(e.blocked ? { blocked: e.blocked } : {}) }) : Promise.reject(e));
   const ROUND_ID = /^[0-9a-f-]{36}$/;
   api.get('/broker/status', brk, wrap(async (req, res) => res.set('Cache-Control', 'no-store').json({ ...(await broker.status()), canTrade: ['trader', 'admin'].includes(req.who?.role ?? (openRoom ? 'admin' : 'viewer')), role: req.who?.role ?? (openRoom ? 'admin' : 'viewer') })));
