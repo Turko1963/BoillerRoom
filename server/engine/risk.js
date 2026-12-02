@@ -19,7 +19,7 @@ export const LIMITS = {
   eventDays: { value: 10, min: 0, max: 30, why: 'No new risk when the company reports within the horizon (10 sessions): an earnings gap can jump the stop.' }
 };
 // how an idea's exits are set until the funnel's memo replaces them; versioned like a rule
-export const EXITS = { version: 'exits@1', stopAtr: 2, targetR: 2, why: 'A stop 2 ATR away (beyond the day-to-day noise) and a target at 2R; a time stop at the 10-session horizon.' };
+export const EXITS = { version: 'exits@1', stopAtr: 2, targetR: 2, timeStop: 10, why: 'A stop 2 ATR away (beyond the day-to-day noise) and a target at 2R; a time stop at the 10-session horizon.' };
 
 /** Validate an account and its limits: { ok, account, errors }. Limits outside their bounds are refused, not clipped. */
 export function accountFrom(body) {
@@ -54,7 +54,7 @@ export function ideaPlan(k) {
   const s = k.setups?.find(x => x.allowed), atr = k.levels?.atr;
   if (!s || !(atr > 0)) return null;
   const d = s.side === 'short' ? -1 : 1, R = EXITS.stopAtr * atr, entry = k.price;
-  return { rule: s.rule, side: d > 0 ? 'buy' : 'sell', entry, stop: entry - d * R, target: entry + d * EXITS.targetR * R, R, currency: k.currency, sourceUnit: k.data?.price?.sourceUnit || null, assetClass: k.kind === 'crypto' ? 'crypto' : 'stock', exits: EXITS.version };
+  return { rule: s.rule, side: d > 0 ? 'buy' : 'sell', entry, stop: entry - d * R, target: entry + d * EXITS.targetR * R, R, sessionsHorizon: EXITS.timeStop, currency: k.currency, sourceUnit: k.data?.price?.sourceUnit || null, assetClass: k.kind === 'crypto' ? 'crypto' : 'stock', exits: EXITS.version };
 }
 
 /**
@@ -63,7 +63,8 @@ export function ideaPlan(k) {
  */
 export async function assessIdeas(candidates, { account, book = [], fxFor = async () => null, now = Date.now() }) {
   const L = account.limits, eq = account.equity, paused = pausedBy(book, account, now), rates = new Map(), ideas = {};
-  const open = book.filter(p => !p.closedAt), taken = [];
+  // positions already open count against every limit, and against correlation when their returns are known
+  const open = book.filter(p => !p.closedAt), taken = open.filter(p => p._rets).map(p => ({ symbol: p.symbol, _rets: p._rets }));
   let openRisk = open.reduce((t, p) => t + (p.riskAccount || 0), 0), exposure = open.reduce((t, p) => t + (p.notionalAccount || 0), 0);
   const sector = new Map(); for (const p of open) sector.set(p.sector || 'unknown', (sector.get(p.sector || 'unknown') || 0) + (p.notionalAccount || 0));
   for (const k of candidates) {
@@ -78,7 +79,7 @@ export async function assessIdeas(candidates, { account, book = [], fxFor = asyn
     else ok('event', `no report within ${L.eventDays} sessions`, ed ? k.data.earnings.date.slice(0, 10) : 'none found');
     const key = `${plan.currency}>${account.currency}`;
     if (!rates.has(key)) rates.set(key, plan.currency === account.currency ? null : await Promise.resolve(fxFor(plan.currency, account.currency)).catch(() => null));
-    const size = positionSize({ plan, account: { equity: eq, currency: account.currency }, riskPct: L.riskPerTradePct, fx: rates.get(key), now });
+    const size = positionSize({ plan, account: { equity: eq, currency: account.currency }, riskPct: L.riskPerTradePct, fx: k.fx !== undefined ? k.fx : rates.get(key), lot: k.lot ?? null, now });
     if (size.status !== 'ok') { block('size', null, null, size.status === 'blocked' ? size.blockedBy.join(' ') : size.why); ideas[k.symbol] = { status: 'blocked', plan, size, checks, reasons: checks.filter(c => !c.ok).map(c => c.why) }; continue; }
     const risk = size.risk.account, notional = size.notional.account, sec = k.sector || 'unknown';
     (openRisk + risk <= eq * L.maxOpenRiskPct / 100 ? ok : (r, l, v) => block(r, l, v, `Open risk would be ${((openRisk + risk) / eq * 100).toFixed(2)}% of the account, over the ${L.maxOpenRiskPct}% limit.`))('open risk', `${L.maxOpenRiskPct}%`, `${((openRisk + risk) / eq * 100).toFixed(2)}%`);

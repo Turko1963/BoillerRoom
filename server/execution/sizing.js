@@ -55,7 +55,7 @@ function verifiedCosts(profile) {
  *   null means the memo set none. Passed as its own argument (a ceilingPct inside plan is not read).
  * units: evaluate this unit count instead of sizing (the same conversions and checks).
  */
-export function positionSize({ plan, account, riskPct = 1, fx = null, profile = null, ceilingPct = null, units: given = null, now = Date.now() }) {
+export function positionSize({ plan, account, riskPct = 1, fx = null, profile = null, ceilingPct = null, units: given = null, lot: lotGiven = null, now = Date.now() }) {
   const trade = plan && (plan.side === 'buy' || plan.side === 'sell') && plan.R > 0;
   if (!trade) return { status: 'n/a', why: 'No position in this plan.' };
   const native = plan.currency, acct = account?.currency, blocked = [];
@@ -71,7 +71,8 @@ export function positionSize({ plan, account, riskPct = 1, fx = null, profile = 
 
   const rate = X.rate, F = profile?.fields || {}, cost = verifiedCosts(profile);
   const lotOk = ['configured', 'observed'].includes(F.lotSize?.status) && F.lotSize.value > 0;
-  const lot = lotOk ? F.lotSize.value : plan.assetClass === 'crypto' ? 1e-6 : 1;
+  // the lot: given (the paper account: fractional US shares, whole Tel Aviv units), else the broker's when verified, else one share
+  const lot = lotGiven > 0 ? lotGiven : lotOk ? F.lotSize.value : plan.assetClass === 'crypto' ? 1e-6 : 1;
   const perUnit = { entry: { native: plan.entry, account: plan.entry * rate }, stopDistance: { native: plan.R, account: plan.R * rate } };
   perUnit.cost = { account: plan.entry * rate * cost.pct / 100, status: cost.status };
   perUnit.risk = { account: perUnit.stopDistance.account + perUnit.cost.account };
@@ -98,7 +99,7 @@ export function positionSize({ plan, account, riskPct = 1, fx = null, profile = 
   const half = +(Math.floor(units * (plan.scaleIn?.first ?? 0.5) / lot + 1e-9) * lot).toFixed(6);
   const scaleIn = { first: half, add: half, riskIfBoth: { account: r(half * 2 * perUnit.risk.account * (plan.scaleIn?.riskIfAddedR ?? 0.75), 4) } };
   return {
-    ...base, status: units > 0 ? 'ok' : 'too small', basis, lot, lotSource: lotOk ? `${profile.name} (${F.lotSize.status})` : plan.assetClass === 'crypto' ? 'coins to 6 decimals' : 'one share',
+    ...base, status: units > 0 ? 'ok' : 'too small', basis, lot, lotSource: lotGiven > 0 ? 'the paper account' : lotOk ? `${profile.name} (${F.lotSize.status})` : plan.assetClass === 'crypto' ? 'coins to 6 decimals' : 'one share',
     units, riskPct, budget: { account: r(budget) }, costs: cost, caps,
     perUnit: { entry: { native: r(perUnit.entry.native, 4), account: r(perUnit.entry.account, 4) }, stopDistance: { native: r(perUnit.stopDistance.native, 4), account: r(perUnit.stopDistance.account, 4) }, cost: { account: r(perUnit.cost.account, 4), status: cost.status } },
     notional: { native: r(notional.native, 4), account: r(notional.account, 4), pctOfEquity: r(notional.account / account.equity * 100, 1) },

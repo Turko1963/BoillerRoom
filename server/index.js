@@ -5,6 +5,7 @@ import * as demoMarket from './market/demo.js';
 import * as liveMarket from './market/live.js';
 import { evaluate } from './engine/scoreboard.js';
 import { gradeSignals, clockScan, ruleStats, demotedRules } from './engine/signals.js';
+import { paperStep, paperSummary } from './engine/paper.js';
 import { scan } from './engine/scanner.js';
 import { listUniverses, universeFor } from './universes/index.js';
 import { existsSync } from 'node:fs';
@@ -57,7 +58,10 @@ setInterval(grade, 30 * 60e3).unref();
 if (market.name === 'live' && market.scanSources && process.env.SIGNAL_SCANS !== 'off') {
   const gradeS = () => gradeSignals({ store, market }).then(r => (r.graded || r.noData) && console.log(`[signals] graded ${r.graded}, no data ${r.noData}`)).catch(e => console.warn('[signals]', e.message));
   const tick = () => clockScan({ store, market, scan, universes: listUniverses().map(u => universeFor(u.id)), demotedFrom: () => demotedRules(ruleStats(store.gradedSignals())) })
-    .then(r => console.log('[signals]', r.map(x => x.error ? `${x.universe}: ${x.error}` : `${x.universe}: +${x.logged}`).join(', '))).catch(e => console.warn('[signals]', e.message));
+    .then(r => console.log('[signals]', r.map(x => x.error ? `${x.universe}: ${x.error}` : `${x.universe}: +${x.logged}`).join(', '))).catch(e => console.warn('[signals]', e.message))
+    // then the paper account: fills, exits and snapshots for every completed session not yet processed (paper only)
+    .then(() => paperStep({ store, market })).then(r => { if (r?.dates) console.log(`[paper] ${r.dates} session(s): ${r.fills.length} fill(s), ${r.exits.length} exit(s), ${r.skips.length} skip(s)\n${paperSummary(store, 'day').text}`); })
+    .catch(e => console.warn('[paper]', e.message));
   setTimeout(() => { gradeS(); tick(); }, 2 * 60e3).unref();
   setInterval(gradeS, 30 * 60e3).unref();
   setInterval(tick, 4 * 3600e3).unref();

@@ -91,6 +91,11 @@ Keep that contract. If you change the shape of the round, update the frontend in
   against the benchmark after assumed costs; `ruleStats`, `demotedRules`. The clock in `server/index.js` (SIGNAL_SCANS=off
   stops it). Tests: universes, setups, signals.
 
+- Paper account (`server/engine/paper.js`, tables `paper_*`, all append-only): $1,000 then $500 on the 1st, fills at the
+  next session's open plus slippage, the risk engine's checks and exits (`exits@1`), fractional US shares, whole Tel Aviv
+  units, time-weighted returns before and after the assumed costs, daily snapshots, daily and weekly summaries. Run by the
+  clock after each scan; `npm run paper -- status | daily | weekly | costs | replay`. `test/paperbook.test.js`.
+
 ## Running in a Claude Code cloud session
 
 Outbound HTTPS goes through a proxy there, and Node's fetch only uses it with `NODE_USE_ENV_PROXY=1`:

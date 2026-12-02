@@ -9,7 +9,8 @@ import { createApp } from '../server/app.js';
 import { openStore } from '../server/store/db.js';
 import * as demo from '../server/market/demo.js';
 
-const NOW = Date.parse('2026-11-27T20:00:00Z'), DAY = 864e5;
+// relative to today: the API under test checks freshness against the real clock (a fixed date went stale on its own)
+const NOW = Date.now(), DAY = 864e5;
 // 120 sessions; `jump` is today's move in %; `vol` the shares traded a day
 const series = ({ p = 100, jump = 0, vol = 5e6, n = 120, ageDays = 0 } = {}) => {
   const c = Array.from({ length: n }, (_, i) => { const x = p * (1 + 0.01 * Math.sin(i)); return { t: NOW - ageDays * DAY - (n - 1 - i) * DAY, o: x, h: x * 1.01, l: x * 0.99, c: x, v: vol }; });

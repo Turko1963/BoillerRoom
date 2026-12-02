@@ -22,6 +22,7 @@ import { positionSize } from './execution/sizing.js';
 import { scan, symbolsOf, settingsOf, SYMBOL } from './engine/scanner.js';
 import { logScan, ruleStats, demotedRules, verifySignals, SIGNAL } from './engine/signals.js';
 import { assessIdeas, accountFrom, LIMITS as RISK_LIMITS, EXITS } from './engine/risk.js';
+import { paperReport, paperSummary } from './engine/paper.js';
 import { universeFor, listUniverses, DEFAULT_UNIVERSE } from './universes/index.js';
 import * as claudeAi from './ai/claude.js';
 import * as geminiAi from './ai/gemini.js';
@@ -285,7 +286,9 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
     // every scan feeds the signal log (completed sessions only, once per name, rule and session)
     out.log = logScan(store, out);
     // the risk engine: each allowed idea against the hard rules on the paper account, with its risk in the account's currency
-    const acct = store.setting('engine.account');
+    // the account the ideas are sized for: the paper account (its equity at the last close), else a set engine account
+    const pa = store.setting('paper.account'), ps = pa ? store.paperSnapshots().at(-1) : null, ea = store.setting('engine.account');
+    const acct = pa ? { equity: ps?.equity ?? pa.initial, currency: pa.currency, limits: ea?.limits || Object.fromEntries(Object.entries(RISK_LIMITS).map(([k, d]) => [k, d.value])) } : ea;
     if (acct) {
       const r = await assessIdeas(out.candidates, { account: acct, book: [], fxFor: market.fx ? (n, a) => market.fx(n, a) : async () => null });
       for (const k of out.candidates) if (r.ideas[k.symbol]) k.risk = r.ideas[k.symbol];
@@ -293,6 +296,7 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
         pass: Object.values(r.ideas).filter(x => x.status === 'pass').length, blocked: Object.values(r.ideas).filter(x => x.status !== 'pass').length };
     } else out.risk = { account: null, why: 'No paper account is set on the server: ideas have no size or risk in currency. Set one with npm run engine -- account <equity> <currency>.' };
     for (const k of out.candidates) delete k._rets;
+    if (pa) { const R = paperReport(store); out.paper = { equity: R.equity, deposited: R.deposited, returns: R.returns, open: R.open.length, asOf: R.asOf, today: paperSummary(store, 'day').text, week: paperSummary(store, 'week').text }; }
     scanCache.set(key, { at: Date.now(), out });
     res.json({ ...out, budget: budget() });
   }));
@@ -307,6 +311,13 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
     if (!a.ok) return res.status(400).json({ error: a.errors.join('; ') });
     store.setSetting('engine.account', { ...a.account, setBy: who(req) });
     res.json({ account: store.setting('engine.account') });
+  });
+  // the paper account (read only here; the server's clock runs it): its state, and the daily or weekly summary
+  api.get('/paper', (req, res) => res.json({ report: paperReport(store), today: paperSummary(store, 'day').text }));
+  api.get('/paper/summary', (req, res) => {
+    const p = String(req.query.period || 'day');
+    if (!['day', 'week'].includes(p)) return res.status(400).json({ error: 'period must be day or week' });
+    const s = paperSummary(store, p); res.json({ period: s.period, from: s.from || null, to: s.to || null, text: s.text });
   });
   // the signal log: latest entries, the per-rule record, and the chain check
   api.get('/signals', (req, res) => res.json({ signals: store.listSignals(Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 100))), total: store.signalCount() }));
