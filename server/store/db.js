@@ -166,39 +166,32 @@ export function openStore(path) {
     );
     CREATE TRIGGER IF NOT EXISTS signal_outcomes_no_update BEFORE UPDATE ON signal_outcomes BEGIN SELECT RAISE(ABORT, 'signal outcomes are written once'); END;
     CREATE TRIGGER IF NOT EXISTS signal_outcomes_no_delete BEFORE DELETE ON signal_outcomes BEGIN SELECT RAISE(ABORT, 'signal outcomes are written once'); END;
-    -- the paper account (server/engine/paper.js): every table append-only. Positions are fills without an exit.
+    -- the paper account (server/engine/paper.js): every table append-only, every row tagged with its series (the frozen
+    -- rules version it ran under). Positions are fills without an exit.
     CREATE TABLE IF NOT EXISTS paper_cash_flows (
-      id INTEGER PRIMARY KEY AUTOINCREMENT, flow_date TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, amount REAL NOT NULL, currency TEXT NOT NULL, created_at TEXT NOT NULL
+      id INTEGER PRIMARY KEY AUTOINCREMENT, series TEXT NOT NULL, flow_date TEXT NOT NULL, kind TEXT NOT NULL, amount REAL NOT NULL, currency TEXT NOT NULL, created_at TEXT NOT NULL,
+      UNIQUE (series, flow_date)
     );
     CREATE TABLE IF NOT EXISTS paper_fills (
-      id INTEGER PRIMARY KEY AUTOINCREMENT, signal_id INTEGER NOT NULL UNIQUE, symbol TEXT NOT NULL, market TEXT NOT NULL, rule TEXT NOT NULL, side TEXT NOT NULL,
+      id INTEGER PRIMARY KEY AUTOINCREMENT, series TEXT NOT NULL, signal_id INTEGER NOT NULL UNIQUE, symbol TEXT NOT NULL, market TEXT NOT NULL, rule TEXT NOT NULL, side TEXT NOT NULL,
       signal_time TEXT NOT NULL, signal_price REAL NOT NULL, fill_date TEXT NOT NULL, fill_time TEXT NOT NULL, raw_price REAL NOT NULL, fill_price REAL NOT NULL,
       units REAL NOT NULL, lot REAL NOT NULL, currency TEXT NOT NULL, fx REAL NOT NULL, fx_source TEXT, atr REAL NOT NULL, stop REAL NOT NULL, target REAL NOT NULL,
-      horizon INTEGER NOT NULL, risk_account REAL NOT NULL, notional_account REAL NOT NULL, commission REAL NOT NULL, slippage_bps REAL NOT NULL, slippage_cost REAL NOT NULL,
+      horizon INTEGER NOT NULL, risk_account REAL NOT NULL, notional_account REAL NOT NULL, commission REAL NOT NULL, commission_basis TEXT, slippage_bps REAL NOT NULL, slippage_cost REAL NOT NULL,
       cash_delta REAL NOT NULL, sector TEXT, benchmark TEXT, bench_open REAL, checks TEXT, created_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS paper_skips (
-      id INTEGER PRIMARY KEY AUTOINCREMENT, signal_id INTEGER NOT NULL UNIQUE, symbol TEXT NOT NULL, skip_date TEXT, reason TEXT NOT NULL, created_at TEXT NOT NULL
+      id INTEGER PRIMARY KEY AUTOINCREMENT, series TEXT NOT NULL, signal_id INTEGER NOT NULL UNIQUE, symbol TEXT NOT NULL, skip_date TEXT, reason TEXT NOT NULL, created_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS paper_exits (
-      id INTEGER PRIMARY KEY AUTOINCREMENT, fill_id INTEGER NOT NULL UNIQUE, exit_date TEXT NOT NULL, exit_time TEXT NOT NULL, reason TEXT NOT NULL,
-      raw_price REAL NOT NULL, exit_price REAL NOT NULL, fx REAL NOT NULL, commission REAL NOT NULL, slippage_cost REAL NOT NULL, cash_delta REAL NOT NULL,
+      id INTEGER PRIMARY KEY AUTOINCREMENT, series TEXT NOT NULL, fill_id INTEGER NOT NULL UNIQUE, exit_date TEXT NOT NULL, exit_time TEXT NOT NULL, reason TEXT NOT NULL,
+      raw_price REAL NOT NULL, exit_price REAL NOT NULL, fx REAL NOT NULL, commission REAL NOT NULL, commission_basis TEXT, slippage_cost REAL NOT NULL, cash_delta REAL NOT NULL,
       pnl_gross REAL NOT NULL, pnl_net REAL NOT NULL, ret_net_pct REAL, bench_ret REAL, excess REAL, sessions INTEGER NOT NULL, created_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS paper_snapshots (
-      snap_date TEXT PRIMARY KEY, cash REAL NOT NULL, positions TEXT NOT NULL, equity REAL NOT NULL, equity_gross REAL NOT NULL, deposits REAL NOT NULL,
-      flow_today REAL NOT NULL, spy REAL, ta35 REAL, created_at TEXT NOT NULL
+      series TEXT NOT NULL, snap_date TEXT NOT NULL, rules_version TEXT NOT NULL, rules_hash TEXT NOT NULL, cash REAL NOT NULL, positions TEXT NOT NULL, equity REAL NOT NULL,
+      commission_cum REAL NOT NULL, slippage_cum REAL NOT NULL, deposits REAL NOT NULL, flow_today REAL NOT NULL, spy REAL, ta35 REAL, created_at TEXT NOT NULL,
+      PRIMARY KEY (series, snap_date)
     );
-    CREATE TRIGGER IF NOT EXISTS paper_cash_flows_no_update BEFORE UPDATE ON paper_cash_flows BEGIN SELECT RAISE(ABORT, 'the paper account is append-only'); END;
-    CREATE TRIGGER IF NOT EXISTS paper_cash_flows_no_delete BEFORE DELETE ON paper_cash_flows BEGIN SELECT RAISE(ABORT, 'the paper account is append-only'); END;
-    CREATE TRIGGER IF NOT EXISTS paper_fills_no_update BEFORE UPDATE ON paper_fills BEGIN SELECT RAISE(ABORT, 'the paper account is append-only'); END;
-    CREATE TRIGGER IF NOT EXISTS paper_fills_no_delete BEFORE DELETE ON paper_fills BEGIN SELECT RAISE(ABORT, 'the paper account is append-only'); END;
-    CREATE TRIGGER IF NOT EXISTS paper_skips_no_update BEFORE UPDATE ON paper_skips BEGIN SELECT RAISE(ABORT, 'the paper account is append-only'); END;
-    CREATE TRIGGER IF NOT EXISTS paper_skips_no_delete BEFORE DELETE ON paper_skips BEGIN SELECT RAISE(ABORT, 'the paper account is append-only'); END;
-    CREATE TRIGGER IF NOT EXISTS paper_exits_no_update BEFORE UPDATE ON paper_exits BEGIN SELECT RAISE(ABORT, 'the paper account is append-only'); END;
-    CREATE TRIGGER IF NOT EXISTS paper_exits_no_delete BEFORE DELETE ON paper_exits BEGIN SELECT RAISE(ABORT, 'the paper account is append-only'); END;
-    CREATE TRIGGER IF NOT EXISTS paper_snapshots_no_update BEFORE UPDATE ON paper_snapshots BEGIN SELECT RAISE(ABORT, 'the paper account is append-only'); END;
-    CREATE TRIGGER IF NOT EXISTS paper_snapshots_no_delete BEFORE DELETE ON paper_snapshots BEGIN SELECT RAISE(ABORT, 'the paper account is append-only'); END;
     -- small server settings (the engine's paper account and its limits)
     CREATE TABLE IF NOT EXISTS settings (
       key         TEXT PRIMARY KEY,
@@ -235,6 +228,31 @@ export function openStore(path) {
   try { db.exec('ALTER TABLE sessions ADD COLUMN room_opened INTEGER NOT NULL DEFAULT 0'); } catch { /* already there */ }
   // graded at the decision's own horizon, against its benchmark, net of costs (server/engine/scoreboard.js)
   for (const col of ['horizon INTEGER', 'bench_ret REAL', 'excess REAL', 'conviction INTEGER', "status TEXT NOT NULL DEFAULT 'graded'"]) { try { db.exec(`ALTER TABLE outcomes ADD COLUMN ${col}`); } catch { /* already there */ } }
+  // paper tables from before the rules were versioned (2026-12-02): rebuilt into the shape with a series, every row kept and
+  // tagged as its own series 'paper-unversioned' (never counted under a frozen rules version)
+  const cols = t => db.prepare(`PRAGMA table_info(${t})`).all().map(c => c.name), OLD = "'paper-unversioned'";
+  if (!cols('paper_snapshots').includes('series')) db.exec(`
+    DROP TRIGGER IF EXISTS paper_snapshots_no_update; DROP TRIGGER IF EXISTS paper_snapshots_no_delete;
+    ALTER TABLE paper_snapshots RENAME TO paper_snapshots_old;
+    CREATE TABLE paper_snapshots (
+      series TEXT NOT NULL, snap_date TEXT NOT NULL, rules_version TEXT NOT NULL, rules_hash TEXT NOT NULL, cash REAL NOT NULL, positions TEXT NOT NULL, equity REAL NOT NULL,
+      commission_cum REAL NOT NULL, slippage_cum REAL NOT NULL, deposits REAL NOT NULL, flow_today REAL NOT NULL, spy REAL, ta35 REAL, created_at TEXT NOT NULL,
+      PRIMARY KEY (series, snap_date));
+    INSERT INTO paper_snapshots SELECT ${OLD}, snap_date, 'unversioned', 'unversioned', cash, positions, equity, equity_gross - equity, 0, deposits, flow_today, spy, ta35, created_at FROM paper_snapshots_old;
+    DROP TABLE paper_snapshots_old;`);
+  if (!cols('paper_cash_flows').includes('series')) db.exec(`
+    DROP TRIGGER IF EXISTS paper_cash_flows_no_update; DROP TRIGGER IF EXISTS paper_cash_flows_no_delete;
+    ALTER TABLE paper_cash_flows RENAME TO paper_cash_flows_old;
+    CREATE TABLE paper_cash_flows (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, series TEXT NOT NULL, flow_date TEXT NOT NULL, kind TEXT NOT NULL, amount REAL NOT NULL, currency TEXT NOT NULL, created_at TEXT NOT NULL,
+      UNIQUE (series, flow_date));
+    INSERT INTO paper_cash_flows (series, flow_date, kind, amount, currency, created_at) SELECT ${OLD}, flow_date, kind, amount, currency, created_at FROM paper_cash_flows_old ORDER BY id;
+    DROP TABLE paper_cash_flows_old;`);
+  for (const t of ['paper_fills', 'paper_skips', 'paper_exits']) if (!cols(t).includes('series')) db.exec(`ALTER TABLE ${t} ADD COLUMN series TEXT NOT NULL DEFAULT ${OLD}`);
+  for (const t of ['paper_fills', 'paper_exits']) if (!cols(t).includes('commission_basis')) db.exec(`ALTER TABLE ${t} ADD COLUMN commission_basis TEXT`);
+  for (const t of ['paper_cash_flows', 'paper_fills', 'paper_skips', 'paper_exits', 'paper_snapshots']) db.exec(`
+    CREATE TRIGGER IF NOT EXISTS ${t}_no_update BEFORE UPDATE ON ${t} BEGIN SELECT RAISE(ABORT, 'the paper account is append-only'); END;
+    CREATE TRIGGER IF NOT EXISTS ${t}_no_delete BEFORE DELETE ON ${t} BEGIN SELECT RAISE(ABORT, 'the paper account is append-only'); END;`);
   // which member opened the session (null: the shared code)
   try { db.exec('ALTER TABLE sessions ADD COLUMN member_id TEXT'); } catch { /* already there */ }
 
@@ -360,21 +378,22 @@ export function openStore(path) {
     setting: key => { const v = db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value; return v == null ? null : JSON.parse(v); },
     setSetting: (key, value) => db.prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at').run(key, JSON.stringify(value), new Date().toISOString()),
     // the paper account: each insert is once only (a second one with the same key is ignored and returns false)
-    paperFlow: f => db.prepare('INSERT OR IGNORE INTO paper_cash_flows (flow_date, kind, amount, currency, created_at) VALUES (?, ?, ?, ?, ?)').run(f.date, f.kind, f.amount, f.currency, new Date().toISOString()).changes > 0,
-    paperFill: f => db.prepare(`INSERT OR IGNORE INTO paper_fills (signal_id, symbol, market, rule, side, signal_time, signal_price, fill_date, fill_time, raw_price, fill_price, units, lot, currency, fx, fx_source, atr, stop, target,
-      horizon, risk_account, notional_account, commission, slippage_bps, slippage_cost, cash_delta, sector, benchmark, bench_open, checks, created_at) VALUES (${Array(31).fill('?').join(', ')})`)
-      .run(f.signalId, f.symbol, f.market, f.rule, f.side, f.signalTime, f.signalPrice, f.fillDate, f.fillTime, f.rawPrice, f.fillPrice, f.units, f.lot, f.currency, f.fx, f.fxSource || null, f.atr, f.stop, f.target,
-        f.horizon, f.riskAccount, f.notionalAccount, f.commission, f.slippageBps, f.slippageCost, f.cashDelta, f.sector || null, f.benchmark || null, f.benchOpen ?? null, JSON.stringify(f.checks || []), new Date().toISOString()).changes > 0,
-    paperSkip: s => db.prepare('INSERT OR IGNORE INTO paper_skips (signal_id, symbol, skip_date, reason, created_at) VALUES (?, ?, ?, ?, ?)').run(s.signalId, s.symbol, s.date || null, s.reason, new Date().toISOString()).changes > 0,
-    paperExit: e => db.prepare(`INSERT OR IGNORE INTO paper_exits (fill_id, exit_date, exit_time, reason, raw_price, exit_price, fx, commission, slippage_cost, cash_delta, pnl_gross, pnl_net, ret_net_pct, bench_ret, excess, sessions, created_at)
-      VALUES (${Array(17).fill('?').join(', ')})`).run(e.fillId, e.exitDate, e.exitTime, e.reason, e.rawPrice, e.exitPrice, e.fx, e.commission, e.slippageCost, e.cashDelta, e.pnlGross, e.pnlNet, e.retNetPct ?? null, e.benchRet ?? null, e.excess ?? null, e.sessions, new Date().toISOString()).changes > 0,
-    paperSnapshot: s => db.prepare('INSERT OR IGNORE INTO paper_snapshots (snap_date, cash, positions, equity, equity_gross, deposits, flow_today, spy, ta35, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(s.date, s.cash, JSON.stringify(s.positions), s.equity, s.equityGross, s.deposits, s.flowToday, s.spy ?? null, s.ta35 ?? null, new Date().toISOString()).changes > 0,
-    paperFlows: () => db.prepare('SELECT flow_date AS date, kind, amount, currency FROM paper_cash_flows ORDER BY flow_date').all(),
-    paperFills: () => db.prepare('SELECT * FROM paper_fills ORDER BY id').all().map(f => ({ ...camel(f), checks: JSON.parse(f.checks || '[]') })),
-    paperSkips: () => db.prepare('SELECT * FROM paper_skips ORDER BY id').all().map(camel),
-    paperExits: () => db.prepare('SELECT * FROM paper_exits ORDER BY id').all().map(camel),
-    paperSnapshots: () => db.prepare('SELECT * FROM paper_snapshots ORDER BY snap_date').all().map(s => ({ ...camel(s), date: s.snap_date, positions: JSON.parse(s.positions) })),
+    paperFlow: f => db.prepare('INSERT OR IGNORE INTO paper_cash_flows (series, flow_date, kind, amount, currency, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(f.series, f.date, f.kind, f.amount, f.currency, new Date().toISOString()).changes > 0,
+    paperFill: f => db.prepare(`INSERT OR IGNORE INTO paper_fills (series, signal_id, symbol, market, rule, side, signal_time, signal_price, fill_date, fill_time, raw_price, fill_price, units, lot, currency, fx, fx_source, atr, stop, target,
+      horizon, risk_account, notional_account, commission, commission_basis, slippage_bps, slippage_cost, cash_delta, sector, benchmark, bench_open, checks, created_at) VALUES (${Array(33).fill('?').join(', ')})`)
+      .run(f.series, f.signalId, f.symbol, f.market, f.rule, f.side, f.signalTime, f.signalPrice, f.fillDate, f.fillTime, f.rawPrice, f.fillPrice, f.units, f.lot, f.currency, f.fx, f.fxSource || null, f.atr, f.stop, f.target,
+        f.horizon, f.riskAccount, f.notionalAccount, f.commission, f.commissionBasis || null, f.slippageBps, f.slippageCost, f.cashDelta, f.sector || null, f.benchmark || null, f.benchOpen ?? null, JSON.stringify(f.checks || []), new Date().toISOString()).changes > 0,
+    paperSkip: s => db.prepare('INSERT OR IGNORE INTO paper_skips (series, signal_id, symbol, skip_date, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(s.series, s.signalId, s.symbol, s.date || null, s.reason, new Date().toISOString()).changes > 0,
+    paperExit: e => db.prepare(`INSERT OR IGNORE INTO paper_exits (series, fill_id, exit_date, exit_time, reason, raw_price, exit_price, fx, commission, commission_basis, slippage_cost, cash_delta, pnl_gross, pnl_net, ret_net_pct, bench_ret, excess, sessions, created_at)
+      VALUES (${Array(19).fill('?').join(', ')})`).run(e.series, e.fillId, e.exitDate, e.exitTime, e.reason, e.rawPrice, e.exitPrice, e.fx, e.commission, e.commissionBasis || null, e.slippageCost, e.cashDelta, e.pnlGross, e.pnlNet, e.retNetPct ?? null, e.benchRet ?? null, e.excess ?? null, e.sessions, new Date().toISOString()).changes > 0,
+    paperSnapshot: s => db.prepare('INSERT OR IGNORE INTO paper_snapshots (series, snap_date, rules_version, rules_hash, cash, positions, equity, commission_cum, slippage_cum, deposits, flow_today, spy, ta35, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(s.series, s.date, s.rulesVersion, s.rulesHash, s.cash, JSON.stringify(s.positions), s.equity, s.commissionCum, s.slippageCum, s.deposits, s.flowToday, s.spy ?? null, s.ta35 ?? null, new Date().toISOString()).changes > 0,
+    // read by series; with no series given, every row (a signal is traded by one series at most)
+    paperFlows: (series = null) => db.prepare(`SELECT series, flow_date AS date, kind, amount, currency FROM paper_cash_flows ${series ? 'WHERE series = ?' : ''} ORDER BY flow_date`).all(...(series ? [series] : [])),
+    paperFills: (series = null) => db.prepare(`SELECT * FROM paper_fills ${series ? 'WHERE series = ?' : ''} ORDER BY id`).all(...(series ? [series] : [])).map(f => ({ ...camel(f), checks: JSON.parse(f.checks || '[]') })),
+    paperSkips: (series = null) => db.prepare(`SELECT * FROM paper_skips ${series ? 'WHERE series = ?' : ''} ORDER BY id`).all(...(series ? [series] : [])).map(camel),
+    paperExits: (series = null) => db.prepare(`SELECT * FROM paper_exits ${series ? 'WHERE series = ?' : ''} ORDER BY id`).all(...(series ? [series] : [])).map(camel),
+    paperSnapshots: (series = null) => db.prepare(`SELECT * FROM paper_snapshots ${series ? 'WHERE series = ?' : ''} ORDER BY snap_date`).all(...(series ? [series] : [])).map(s => ({ ...camel(s), date: s.snap_date, positions: JSON.parse(s.positions) })),
     // for tests: run a statement directly (the triggers still apply)
     tryRaw: sql => db.exec(sql),
     annotate: (roundId, kind, reason, evidence = null, by = null) => db.prepare('INSERT INTO prediction_annotations (round_id, kind, reason, evidence, by, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(roundId, kind, reason, evidence, by, new Date().toISOString()).lastInsertRowid,

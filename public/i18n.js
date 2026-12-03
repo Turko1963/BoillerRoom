@@ -338,7 +338,7 @@
     ['Paper account {0}: {1}% a trade, at most {2}% open risk, {3}% a sector, leverage {4}x. {5} idea pass the risk rules.', 'חשבון נייר {0}: {1}% לעסקה, עד {2}% סיכון פתוח, {3}% לסקטור, מינוף {4}x. רעיון {5} עובר את כללי הסיכון.'],
     ['Risk {0} ({1}%) · {2} shares · stop {3} · target {4}', 'סיכון {0} ({1}%) · {2} מניות · סטופ {3} · יעד {4}'],
     [' · No new risk: {0} reports on {1}, inside the horizon.', ' · אין סיכון חדש: {0} מדווחת ב-{1}, בתוך האופק.'],
-    ['Paper account {0} (deposited {1}), {2} open · since the start {3} after costs, {4} before · SPY {5} · TA-35 {6}', 'חשבון נייר {0} (הופקדו {1}), {2} פתוחות · מההתחלה {3} אחרי עלויות, {4} לפני · SPY {5} · ת"א 35 {6}'],
+    ['Paper account {0} (deposited {1}), {2} open · since the start {3} with costs, {4} slippage only, {5} no costs · SPY {6} · TA-35 {7}', 'חשבון נייר {0} (הופקדו {1}), {2} פתוחות · מההתחלה {3} עם עלויות, {4} החלקה בלבד, {5} בלי עלויות · SPY {6} · ת"א 35 {7}'],
     ['Scanner: {0} of {1} names', 'סורק: {0} מתוך {1} שמות'], ['Cost: {0}', 'עלות: {0}'], ['Not verified: {0}', 'לא מאומת: {0}'], ['Debate with {0}', 'דיון עם {0}'], ['Left out: {0}', 'הוצאו: {0}'],
     ['AI debates from the scanner today: {0} of {1}, top {2} names only. {3}', 'דיוני AI מהסורק היום: {0} מתוך {1}, רק {2} השמות המובילים. {3}'],
     ['Prices as of {0}. Nothing here is traded or recommended.', 'מחירים נכון ל-{0}. שום דבר כאן לא נסחר ולא מומלץ.'],

@@ -23,6 +23,7 @@ import { scan, symbolsOf, settingsOf, SYMBOL } from './engine/scanner.js';
 import { logScan, ruleStats, demotedRules, verifySignals, SIGNAL } from './engine/signals.js';
 import { assessIdeas, accountFrom, LIMITS as RISK_LIMITS, EXITS } from './engine/risk.js';
 import { paperReport, paperSummary } from './engine/paper.js';
+import { PAPER_RULES } from './engine/paper-rules.js';
 import { universeFor, listUniverses, DEFAULT_UNIVERSE } from './universes/index.js';
 import * as claudeAi from './ai/claude.js';
 import * as geminiAi from './ai/gemini.js';
@@ -287,8 +288,10 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
     out.log = logScan(store, out);
     // the risk engine: each allowed idea against the hard rules on the paper account, with its risk in the account's currency
     // the account the ideas are sized for: the paper account (its equity at the last close), else a set engine account
-    const pa = store.setting('paper.account'), ps = pa ? store.paperSnapshots().at(-1) : null, ea = store.setting('engine.account');
-    const acct = pa ? { equity: ps?.equity ?? pa.initial, currency: pa.currency, limits: ea?.limits || Object.fromEntries(Object.entries(RISK_LIMITS).map(([k, d]) => [k, d.value])) } : ea;
+    // the account the ideas are sized for: the paper account of the rules in force (its equity at the last close, under its
+    // frozen limits), else an engine account set by hand
+    const PR = (store.setting('paper.series') || []).length ? paperReport(store) : null, ea = store.setting('engine.account');
+    const acct = PR?.series ? { equity: PR.equity ?? PAPER_RULES.deposits.initialUsd, currency: 'USD', limits: PAPER_RULES.limits } : ea, pa = PR?.series;
     if (acct) {
       const r = await assessIdeas(out.candidates, { account: acct, book: [], fxFor: market.fx ? (n, a) => market.fx(n, a) : async () => null });
       for (const k of out.candidates) if (r.ideas[k.symbol]) k.risk = r.ideas[k.symbol];
@@ -296,7 +299,7 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
         pass: Object.values(r.ideas).filter(x => x.status === 'pass').length, blocked: Object.values(r.ideas).filter(x => x.status !== 'pass').length };
     } else out.risk = { account: null, why: 'No paper account is set on the server: ideas have no size or risk in currency. Set one with npm run engine -- account <equity> <currency>.' };
     for (const k of out.candidates) delete k._rets;
-    if (pa) { const R = paperReport(store); out.paper = { equity: R.equity, deposited: R.deposited, returns: R.returns, open: R.open.length, asOf: R.asOf, today: paperSummary(store, 'day').text, week: paperSummary(store, 'week').text }; }
+    if (pa) out.paper = { series: PR.series, equity: PR.equity, deposited: PR.deposited, returns: PR.returns, open: PR.open.length, asOf: PR.asOf, today: paperSummary(store, 'day').text, week: paperSummary(store, 'week').text };
     scanCache.set(key, { at: Date.now(), out });
     res.json({ ...out, budget: budget() });
   }));

@@ -95,6 +95,10 @@ Keep that contract. If you change the shape of the round, update the frontend in
   next session's open plus slippage, the risk engine's checks and exits (`exits@1`), fractional US shares, whole Tel Aviv
   units, time-weighted returns before and after the assumed costs, daily snapshots, daily and weekly summaries. Run by the
   clock after each scan; `npm run paper -- status | daily | weekly | costs | replay`. `test/paperbook.test.js`.
+  The paper rules are frozen in `server/engine/paper-rules.js` (version + hash, `paper-rules-frozen.json`, released with
+  `npm run rules:release`): each version is its own series (own account, rows tagged `series`, snapshots carry the version
+  and hash); a new version ends the old series and starts a new one, and old results are never recomputed. Costs are
+  settings (`paper.costs`: commission, slippage, the Tel Aviv broker fee), shown three ways (none, slippage only, current).
 
 ## Running in a Claude Code cloud session
 

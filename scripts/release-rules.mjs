@@ -12,4 +12,11 @@ for (const d of DEFINITIONS) {
   else if (frozen[key] !== hash) console.log(`CHANGED ${key}: released ${frozen[key]}, now ${hash}. Not touched: give the rule a new version.`);
 }
 writeFileSync(file, JSON.stringify(Object.fromEntries(Object.entries(frozen).sort()), null, 2) + '\n');
-console.log(`${added} new version(s) released.`);
+console.log(`${added} new rule version(s) released.`);
+
+// the paper account's rules, the same way: a released version is never changed
+const { PAPER_RULES, rulesHash, seriesOf } = await import('../server/engine/paper-rules.js');
+const pfile = new URL('../server/engine/paper-rules-frozen.json', import.meta.url), pf = JSON.parse(readFileSync(pfile, 'utf8')), pk = seriesOf(PAPER_RULES), ph = rulesHash(PAPER_RULES);
+if (!pf[pk]) { pf[pk] = ph; writeFileSync(pfile, JSON.stringify(pf, null, 2) + '\n'); console.log(`released ${pk} ${ph}`); }
+else if (pf[pk] !== ph) console.log(`CHANGED ${pk}: released ${pf[pk]}, now ${ph}. Not touched: give the paper rules a new version.`);
+else console.log(`${pk} already released (${ph}).`);
