@@ -88,6 +88,7 @@ export async function paperStep({ store, market, now = Date.now(), signals: give
     for (const s of sig.filter(x => !done.has(x.id))) {
       const c = hist.get(s.symbol) || [], next = c.find(k => dateOf(k.t) > s.candleDate);
       if (!next || dateOf(next.t) !== d) continue;
+      if (next.live && next.openKnown === false) continue; // the session's open is not known yet: wait, never fill on the last close
       const skip = reason => { if (store.paperSkip({ signalId: s.id, symbol: s.symbol, date: d, reason })) run.skips.push({ signalId: s.id, symbol: s.symbol, date: d, reason }); };
       const upto = c.filter(k => dateOf(k.t) <= s.candleDate);
       if (upto.length < 60) { skip('Not enough price history before the signal to set a stop (60 sessions needed).'); continue; }
@@ -105,7 +106,7 @@ export async function paperStep({ store, market, now = Date.now(), signals: give
       if (!a || a.status !== 'pass') { skip(a ? a.reasons.join(' ') : 'No plan for this signal.'); continue; }
       const u = dir * a.size.units, notional = Math.abs(u) * fillPrice * fx.rate, commission = acct.commission, cashDelta = -u * fillPrice * fx.rate - commission;
       if (dir > 0 && cash + cashDelta < 0) { skip(`Not enough cash: ${r2(cash)} ${CCY}, the order needs ${r2(-cashDelta)}.`); continue; }
-      const f = { signalId: s.id, symbol: s.symbol, market: s.market, rule: s.rule, side: s.side, signalTime: s.createdAt, signalPrice: s.price, fillDate: d, fillTime: new Date(next.t).toISOString(),
+      const f = { signalId: s.id, symbol: s.symbol, market: s.market, rule: s.rule, side: s.side, signalTime: s.createdAt, signalPrice: s.price, fillDate: d, fillTime: new Date(next.openTime ?? next.t).toISOString(),
         rawPrice: open, fillPrice: r4(fillPrice), units: u, lot, currency: s.currency, fx: fx.rate, fxSource: fx.source || null, atr: r4(a14), stop: r4(a.plan.stop), target: r4(a.plan.target),
         horizon: EXITS.timeStop, riskAccount: r4(a.risk.account), notionalAccount: r4(notional), commission, slippageBps: acct.slippageBps, slippageCost: r4(Math.abs(u) * open * slip * fx.rate),
         cashDelta: r4(cashDelta), sector: k.sector, benchmark: BENCH[s.market], benchOpen: on(s.market === 'TASE' ? ta : spy, d)?.o ?? null, checks: a.checks };

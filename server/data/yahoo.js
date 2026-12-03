@@ -82,8 +82,12 @@ export async function chart(symbol, range = '1y') {
   // Tel Aviv: today's session can be missing from the daily candles while it trades; add it from the live quote
   const price = m.regularMarketPrice != null ? m.regularMarketPrice * f : candles.at(-1).c, day = t => new Date(t).toISOString().slice(0, 10);
   if (range !== 'max' && m.regularMarketTime && day(m.regularMarketTime * 1000) > day(candles.at(-1).t)) {
-    const last = candles.at(-1).c, hi = m.regularMarketDayHigh != null ? m.regularMarketDayHigh * f : price, lo = m.regularMarketDayLow != null ? m.regularMarketDayLow * f : price;
-    candles.push({ t: m.regularMarketTime * 1000, o: last, h: Math.max(hi, price, last), l: Math.min(lo, price, last), c: price, v: m.regularMarketVolume ?? null, live: true });
+    // the session's own open when Yahoo has it (a partial candle: an open, no close yet), else unknown: the last close is
+    // NOT an open, and the paper account never fills on it (openKnown false); the time is the session's start when known
+    const i = ts.findLastIndex((t, k) => day(t * 1000) === day(m.regularMarketTime * 1000) && q.open[k] != null);
+    const last = candles.at(-1).c, open = i >= 0 ? q.open[i] * f : null, hi = m.regularMarketDayHigh != null ? m.regularMarketDayHigh * f : price, lo = m.regularMarketDayLow != null ? m.regularMarketDayLow * f : price;
+    candles.push({ t: m.regularMarketTime * 1000, o: open ?? last, h: Math.max(hi, price, open ?? price), l: Math.min(lo, price, open ?? price), c: price, v: m.regularMarketVolume ?? null, live: true,
+      openKnown: open != null, openTime: i >= 0 ? ts[i] * 1000 : null });
   }
   return {
     symbol: m.symbol, name: m.longName || m.shortName || '', currency: mainUnit(m.currency), sourceUnit: m.currency || null, type: m.instrumentType,
