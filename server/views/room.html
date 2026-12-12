@@ -1225,12 +1225,12 @@ async function bkPreview(){
     <div class="acts"><button class="go" id="bksend" ${v.ok&&BK.canTrade?'':'disabled'} title="${BK.canTrade?'':'Sign in with your own code to send orders'}">${v.env==='paper'?'Send to paper broker':'Send to broker'}</button><button class="ghost" id="bkpaper">Paper only</button></div></div>`}
 /* the MT4 bridge (Colmex): the exact order the EA would send, from the terminal's own account and specs. A preview is never
    an order; one approval sends one order, once, and only with live execution on (set by the owner on the server). */
-let MT=null,mtArm=0,mtPoll=0;
-async function mtPreview(){const el=$('#mtcard'),d=data;if(!el||!d||!d.ticket)return;mtArm=0;clearTimeout(mtPoll);
+let MT=null,mtArm=0,mtPoll=0,mtTry=0;
+async function mtPreview(again){const el=$('#mtcard'),d=data;if(!el||!d||!d.ticket)return;mtArm=0;clearTimeout(mtPoll);if(!again)mtTry=0;
   let st;try{st=await API.req('/mt4/status')}catch(e){st=null}if(!st||!st.enabled){el.innerHTML='';return}
   el.innerHTML='<div class="bk"><h4>Order for MT4<span>checking…</span></h4></div>';
   let v;try{v=await API.req('/mt4/preview',{roundId:d.id})}catch(e){if(data===d)el.innerHTML=`<div class="bk"><h4>Order for MT4</h4><p class="no">${esc(e.message)}</p></div>`;return}
-  if(data!==d)return;MT={v,st};const O=v.order,live=st.live&&!st.kill,R=v.risk;
+  if(data!==d)return;MT={v,st};if(v.retry&&++mtTry<5)setTimeout(()=>{if(data===d)mtPreview(1)},5000);const O=v.order,live=st.live&&!st.kill,R=v.risk;
   el.innerHTML=`<div class="bk"><h4>Order for MT4 (${esc(v.account?.company||'broker')})<span>${st.kill?'KILL SWITCH ON':live?'LIVE: REAL ACCOUNT':'PREVIEW ONLY'}</span></h4>
     ${v.account?`<div class="vleg">Account ${esc(String(v.account.login))} on ${esc(v.account.server)} · equity ${esc(String(v.account.equity))} ${esc(v.account.currency||'')}</div>`:''}
     ${O?`<div class="ticket">${bkStat('Symbol',esc(O.symbol))}${bkStat('Side',esc(O.side))}${bkStat('Order',esc(O.type==='MARKET'?'Market':O.type))}${bkStat('Lots',`${esc(O.lots)}`)}${bkStat('Stop-loss',esc(O.sl))}${bkStat('Take-profit',esc(O.tp))}${bkStat('Risk to the stop',`${R.atStop} ${esc(R.currency)} (${R.pct}%)`)}${bkStat('Margin',`${v.margin} ${esc(R.currency)}`)}</div>

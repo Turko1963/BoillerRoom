@@ -53,7 +53,7 @@ export function previewOrder({ round, terminal, symbolMap = {}, allowlist = [], 
   const sym = symbolMap[round.tk];
   if (!sym) b(`No Colmex symbol is mapped for ${round.tk}: map it after checking the terminal (npm run mt4 -- map ${round.tk} <symbol>).${terminal.search?.[round.tk]?.length ? ` The terminal has: ${terminal.search[round.tk].join(', ')}.` : ''}`);
   const s = sym ? terminal.specs?.[sym] : null;
-  if (sym && !s) b(`The terminal has not reported ${sym}: it may not exist on this account.`);
+  if (sym && !s) b(`The terminal has not reported ${sym} yet: it does within a few seconds of a preview (preview again). If it never does, the symbol is not on this account.`);
   const base = { roundId: round.id, account: { login: terminal.login, server: terminal.server, company: terminal.company, currency: terminal.currency, equity: terminal.equity }, symbol: sym || null, side: SIDE[side] };
   if (blocked.length || !s) return { ok: false, ...base, blocked };
   // the instrument, as this account trades it
@@ -103,6 +103,15 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
   const key = secrets?.ticketKey, tokHash = secrets?.eaToken ? sha(secrets.eaToken) : null, magic = 20261212;
   const S = { live: () => store.setting('mt4.live')?.on === true, kill: () => store.setting('mt4.kill')?.on === true, allow: () => store.setting('mt4.allowlist') || [],
     map: () => store.setting('mt4.symbols') || {}, risk: () => store.setting('mt4.riskPct') ?? T('riskPct') };
+  // the symbols the EA describes on each report: those previewed in the last 10 minutes and those of unfinished tickets (at most 20),
+  // not every mapped one (over a hundred Colmex shares would not fit in one report)
+  const WANT_MS = 10 * 60 * 1000;
+  const wantNow = () => Object.fromEntries(Object.entries(store.setting('mt4.want') || {}).filter(([, t]) => now() - t < WANT_MS));
+  const wanted = () => {
+    const open = store.mt4Tickets(50).map(id => store.mt4Ticket(id)).filter(t => t && !store.mt4Events(t.id).some(e => ['result', 'reconciled', 'needs_review', 'refused'].includes(e.kind)) && (store.mt4Events(t.id).some(e => e.kind === 'claimed') || t.expiresAt > now()));
+    const w = Object.entries(wantNow()).sort((a, b) => b[1] - a[1]).map(([s]) => s);
+    return [...new Set([...open.map(t => t.order.symbol), ...w])].slice(0, 20);
+  };
   const status = ticketId => {
     const t = store.mt4Ticket(ticketId); if (!t) return null;
     const ev = store.mt4Events(ticketId), has = k => ev.find(e => e.kind === k), res = has('result'), rec = ev.filter(e => e.kind === 'reconciled').at(-1), fill = ev.filter(e => e.kind === 'fill').at(-1);
@@ -130,10 +139,14 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
     preview(round) {
       // any ticker the room trades: one not yet mapped is searched in the terminal on the EA's next report (the owner confirms the match)
       if (round?.tk && !S.map()[round.tk] && /^[A-Z0-9]{1,12}$/.test(round.tk.replace(/\.TA$/, ''))) store.setSetting('mt4.search', [...new Set([...(store.setting('mt4.search') || []), round.tk.replace(/\.TA$/, '')])].slice(-20));
+      const sym = round?.tk ? S.map()[round.tk] : null, w = wantNow(), fresh = sym && !(sym in w);
+      if (sym) store.setSetting('mt4.want', { ...w, [sym]: w[sym] && !fresh ? w[sym] : now() });
       const p = previewOrder({ round, terminal: store.setting('mt4.terminal'), symbolMap: S.map(), allowlist: S.allow(), riskPct: S.risk(), live: S.live(), kill: S.kill(), magic, now: now() });
       const id = randomBytes(8).toString('hex');
       store.mt4Preview({ id, roundId: round.id, at: new Date(now()).toISOString(), hash: p.hash || null, ok: p.ok, body: p });
-      return { id, previewOnly: !S.live(), ...p };
+      // a symbol asked for just now is reported on the EA's next poll (about 5 s): the room previews again by itself
+      const retry = !!(sym && !store.setting('mt4.terminal')?.specs?.[sym] && now() - (store.setting('mt4.want') || {})[sym] < 30000);
+      return { id, previewOnly: !S.live(), retry, ...p };
     },
     /** One person approves one previewed order: every check again, the same values or a refusal; then a signed ticket. */
     approve(round, { previewId, previewHash, who }) {
@@ -164,7 +177,7 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
       // and the tickets this EA was sending without a result: after a restart it looks them up in MT4 before anything else
       const inflight = store.mt4Tickets(50).filter(id => { const ev = store.mt4Events(id), sub = ev.find(e => e.kind === 'submitting');
         return sub && sub.instance === body.instance && !ev.some(e => ['result', 'reconciled', 'needs_review'].includes(e.kind)); });
-      return { serverTime: Math.floor(now() / 1000), kill: S.kill(), live: S.live(), wanted: Object.values(S.map()), search: store.setting('mt4.search') || [], inflight };
+      return { serverTime: Math.floor(now() / 1000), kill: S.kill(), live: S.live(), wanted: wanted(), search: store.setting('mt4.search') || [], inflight };
     },
     /** At most one ticket, claimed once ever, for the allowlisted account that matches it. */
     next({ instance, login, server }) {

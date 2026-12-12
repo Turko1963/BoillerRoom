@@ -300,3 +300,23 @@ test('Colmex names: the owner-read list maps room tickers to valid MT4 symbols, 
     assert.ok(env.mt4.terminal().specs['Johnson&J#']);
   } finally { env.close(); }
 });
+
+test('many mapped symbols: the EA is asked only for the ones just previewed, and the room previews again until it reports', async () => {
+  const { readFileSync } = await import('node:fs');
+  const c = JSON.parse(readFileSync(new URL('../server/broker/colmex-symbols.json', import.meta.url), 'utf8'));
+  const env = await setup({ map: false });
+  try {
+    env.store.setSetting('mt4.symbols', { ...c.us, ...c.tase });
+    let h = await env.hello({ specs: {} });
+    assert.equal(h.status, 200); assert.deepEqual(h.body.wanted, [], 'nothing is described before a preview');
+    const p1 = (await env.call('POST', '/mt4/preview', { roundId: env.roundId })).body;
+    assert.equal(p1.ok, false); assert.equal(p1.retry, true); assert.match(p1.blocked.join(' '), /has not reported Exxon# yet/);
+    h = await env.hello({ specs: {} });
+    assert.deepEqual(h.body.wanted, ['Exxon#']);
+    await env.hello({ specs: { 'Exxon#': { ...spec(), quoteTime: env.now() / 1000 } } });
+    const p2 = (await env.call('POST', '/mt4/preview', { roundId: env.roundId })).body;
+    assert.equal(p2.ok, true, p2.blocked.join(' ')); assert.equal(p2.retry, false); assert.equal(p2.order.symbol, 'Exxon#');
+    env.tick(11 * 60 * 1000);
+    assert.deepEqual((await env.hello({ specs: {} })).body.wanted, [], 'forgotten after 10 minutes');
+  } finally { env.close(); }
+});
