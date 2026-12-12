@@ -103,14 +103,13 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
   const key = secrets?.ticketKey, tokHash = secrets?.eaToken ? sha(secrets.eaToken) : null, magic = 20261212;
   const S = { live: () => store.setting('mt4.live')?.on === true, kill: () => store.setting('mt4.kill')?.on === true, allow: () => store.setting('mt4.allowlist') || [],
     map: () => store.setting('mt4.symbols') || {}, risk: () => store.setting('mt4.riskPct') ?? T('riskPct') };
-  // the symbols the EA describes on each report: those previewed in the last 10 minutes and those of unfinished tickets (at most 20),
-  // not every mapped one (over a hundred Colmex shares would not fit in one report)
+  // the symbols the EA describes on each report: those of unfinished tickets, the ones previewed lately, then every mapped one (at most 300)
   const WANT_MS = 10 * 60 * 1000;
   const wantNow = () => Object.fromEntries(Object.entries(store.setting('mt4.want') || {}).filter(([, t]) => now() - t < WANT_MS));
   const wanted = () => {
     const open = store.mt4Tickets(50).map(id => store.mt4Ticket(id)).filter(t => t && !store.mt4Events(t.id).some(e => ['result', 'reconciled', 'needs_review', 'refused'].includes(e.kind)) && (store.mt4Events(t.id).some(e => e.kind === 'claimed') || t.expiresAt > now()));
     const w = Object.entries(wantNow()).sort((a, b) => b[1] - a[1]).map(([s]) => s);
-    return [...new Set([...open.map(t => t.order.symbol), ...w])].slice(0, 20);
+    return [...new Set([...open.map(t => t.order.symbol), ...w, ...Object.values(S.map())])].slice(0, 300);
   };
   const status = ticketId => {
     const t = store.mt4Ticket(ticketId); if (!t) return null;

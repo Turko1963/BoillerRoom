@@ -93,7 +93,9 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
   app.set('trust proxy', 'loopback');
   app.use((req, res, next) => { if (req.secure) res.set('Strict-Transport-Security', 'max-age=31536000'); next(); });
   if (password) app.use(passwordGate(password));
-  app.use(express.json({ limit: '16kb' }));
+  // the MT4 EA's report carries the specs of every mapped symbol (over a hundred Colmex shares): a larger limit for its routes only
+  const smallJson = express.json({ limit: '16kb' }), eaJson = express.json({ limit: '512kb' });
+  app.use((req, res, next) => (req.path.startsWith('/api/mt4/ea/') ? eaJson : smallJson)(req, res, next));
 
   const auth = createAuth({ store, ...(code !== undefined ? { code } : {}) });
   const api = express.Router();
@@ -126,7 +128,7 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
       const b = req.body || {};
       if (!str(String(b.login ?? '')) || !str(b.server) || !str(b.instance)) return res.status(400).json({ error: 'login, server and instance are required' });
       const specs = b.specs && typeof b.specs === 'object' && !Array.isArray(b.specs) ? b.specs : {};
-      if (Object.keys(specs).length > 50 || Object.keys(specs).some(k => !str(k))) return res.status(400).json({ error: 'bad specs' });
+      if (Object.keys(specs).length > 300 || Object.keys(specs).some(k => !str(k))) return res.status(400).json({ error: 'bad specs' });
       const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : null), bool = v => v === true;
       const S = Object.fromEntries(Object.entries(specs).map(([k, v]) => [k, { digits: num(v.digits), point: num(v.point), tickSize: num(v.tickSize), tickValue: num(v.tickValue), contractSize: num(v.contractSize),
         minLot: num(v.minLot), maxLot: num(v.maxLot), lotStep: num(v.lotStep), stopLevel: num(v.stopLevel), freezeLevel: num(v.freezeLevel), bid: num(v.bid), ask: num(v.ask), quoteTime: num(v.quoteTime) != null ? num(v.quoteTime) * 1000 : null,
