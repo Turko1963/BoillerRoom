@@ -19,7 +19,7 @@
 //| Advisors > "Allow WebRequest for listed URL".                    |
 //+------------------------------------------------------------------+
 #property copyright "BackStage"
-#property version   "1.02"
+#property version   "1.03"
 #property strict
 
 input string BackStageUrl    = "https://your-backstage-host/api/mt4/ea"; // the EA endpoint (https only)
@@ -143,6 +143,20 @@ string JRead(string id) {
    string s = FileReadString(h); FileClose(h);
    return s;
 }
+// the ticket's stop and target, kept beside the journal so a restart can still protect the position
+bool SWrite(string id, double sl, double tp) {
+   int h = FileOpen(g_dir + id + ".sl", FILE_WRITE | FILE_TXT | FILE_COMMON);
+   if(h == INVALID_HANDLE) return false;
+   FileWriteString(h, DoubleToString(sl, 8) + "|" + DoubleToString(tp, 8)); FileFlush(h); FileClose(h); return true;
+}
+bool SRead(string id, double &sl, double &tp) {
+   if(!FileIsExist(g_dir + id + ".sl", FILE_COMMON)) return false;
+   int h = FileOpen(g_dir + id + ".sl", FILE_READ | FILE_TXT | FILE_COMMON);
+   if(h == INVALID_HANDLE) return false;
+   string v = FileReadString(h), parts[]; FileClose(h);
+   if(StringSplit(v, '|', parts) != 2) return false;
+   sl = StringToDouble(parts[0]); tp = StringToDouble(parts[1]); return sl > 0;
+}
 bool KillFile() { return FileIsExist("BackStage\\KILL", FILE_COMMON); }
 
 //--- the order in MT4 for a ticket (open orders, then history), by magic number and comment ----------------------------
@@ -208,7 +222,7 @@ bool Hello() {
       + ",\"currency\":" + Q(AccountCurrency()) + ",\"equity\":" + D(AccountEquity(), 2) + ",\"balance\":" + D(AccountBalance(), 2) + ",\"freeMargin\":" + D(AccountFreeMargin(), 2)
       + ",\"leverage\":" + IntegerToString(AccountLeverage()) + ",\"tradeAllowed\":" + B(AccountInfoInteger(ACCOUNT_TRADE_ALLOWED) != 0)
       + ",\"expertEnabled\":" + B(AccountInfoInteger(ACCOUNT_TRADE_EXPERT) != 0) + ",\"terminalTradeAllowed\":" + B(TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) != 0)
-      + ",\"connected\":" + B(IsConnected()) + ",\"liveInput\":" + B(LiveTrading) + ",\"eaVersion\":\"1.02\",\"specs\":{" + specs + "},\"search\":{" + search + "}}";
+      + ",\"connected\":" + B(IsConnected()) + ",\"liveInput\":" + B(LiveTrading) + ",\"eaVersion\":\"1.03\",\"specs\":{" + specs + "},\"search\":{" + search + "}}";
    string resp;
    if(Post("/hello", body, resp) != 200) return false;
    JsonStrings(resp, "wanted", g_wanted);
@@ -254,6 +268,48 @@ void Refuse(string id, string reason) {
    Post("/refused", "{\"ticketId\":" + Q(id) + ",\"instance\":" + Q(g_instance) + ",\"reason\":" + Q(reason) + "}", resp);
    Print("BackStage: ticket ", id, " NOT sent: ", reason);
 }
+//--- market execution: the stop and target go on right after the fill; if they cannot, the position is closed at once ---
+// returns how the position ended up: attached, attached-stop-only, closed, or unprotected (both failed: the owner must act)
+string Protect(int ticket, double sl, double tp) {
+   for(int a = 0; a < 3; a++) {
+      RefreshRates();
+      if(!OrderSelect(ticket, SELECT_BY_TICKET)) { Sleep(300); continue; }
+      if(OrderCloseTime() > 0) return "closed";
+      string sym = OrderSymbol(); int dir = OrderType() == OP_BUY ? 1 : -1;
+      double pt = MarketInfo(sym, MODE_POINT), minDist = MarketInfo(sym, MODE_STOPLEVEL) * pt, ref = dir > 0 ? MarketInfo(sym, MODE_BID) : MarketInfo(sym, MODE_ASK);
+      if(OrderStopLoss() > 0 && MathAbs(OrderStopLoss() - sl) < pt / 2) return OrderTakeProfit() > 0 ? "attached" : "attached-stop-only";
+      if(dir * (ref - sl) <= minDist) break; // the price is already at or through the stop: close instead
+      double tpUse = dir * (tp - ref) > minDist ? tp : 0; // a target the price already passed is left off; the stop never is
+      if(OrderModify(ticket, OrderOpenPrice(), sl, tpUse, 0, clrNONE)) return tpUse > 0 ? "attached" : "attached-stop-only";
+      Print("BackStage: could not attach the stop to #", ticket, " (error ", GetLastError(), "), try ", a + 1, " of 3");
+      Sleep(300);
+   }
+   for(int c = 0; c < 3; c++) {
+      RefreshRates();
+      if(!OrderSelect(ticket, SELECT_BY_TICKET)) { Sleep(500); continue; }
+      if(OrderCloseTime() > 0) return "closed";
+      double cp = OrderType() == OP_BUY ? MarketInfo(OrderSymbol(), MODE_BID) : MarketInfo(OrderSymbol(), MODE_ASK);
+      if(OrderClose(ticket, OrderLots(), cp, 50, clrNONE)) { Print("BackStage: #", ticket, " CLOSED: its stop could not be attached"); return "closed"; }
+      Print("BackStage: could not close #", ticket, " (error ", GetLastError(), "), try ", c + 1, " of 3");
+      Sleep(500);
+   }
+   Alert("BackStage: position #", ticket, " has NO STOP and could not be closed. Close it or set its stop by hand now.");
+   return "unprotected";
+}
+// every poll: any open position of this EA without a stop (a restart between the fill and the stop) gets its stop, or is closed
+void Guard() {
+   for(int i = OrdersTotal() - 1; i >= 0; i--) {
+      if(!OrderSelect(i, SELECT_BY_POS, MODE_TRADES) || OrderMagicNumber() != MagicNumber || OrderStopLoss() > 0) continue;
+      if(OrderType() != OP_BUY && OrderType() != OP_SELL) continue;
+      int ticket = OrderTicket(), p = StringFind(OrderComment(), "BS:");
+      string id = p >= 0 ? StringSubstr(OrderComment(), p + 3, 12) : "";
+      double sl = 0, tp = 0;
+      if(id == "" || !SRead(id, sl, tp)) { sl = 0; tp = 0; }
+      Print("BackStage: #", ticket, " is open without a stop: ", sl > 0 ? "attaching it" : "its stop is unknown, closing it");
+      if(sl > 0) Protect(ticket, sl, tp);
+      else Protect(ticket, OrderType() == OP_BUY ? 1e12 : 0, 0); // an impossible stop: goes straight to closing
+   }
+}
 bool OnGrid(double v, double step) { return step > 0 && MathAbs(MathRound(v / step) * step - v) < step * 1e-6; }
 
 void Process(string t) {
@@ -270,13 +326,13 @@ void Process(string t) {
    if(!g_live) { Refuse(id, "live execution is off in BackStage"); return; }
    if(StringToInteger(magicS) != MagicNumber) { Refuse(id, "the magic number does not match"); return; }
    if(type != "MARKET" || (side != "BUY" && side != "SELL")) { Refuse(id, "an order type this EA does not send"); return; }
-   if(!IsConnected() || !IsTradeAllowed() || !TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !AccountInfoInteger(ACCOUNT_TRADE_EXPERT) || !AccountInfoInteger(ACCOUNT_TRADE_ALLOWED)) { Refuse(id, "trading is not allowed now (connection, AutoTrading, or the account)"); return; }
+   if(!IsConnected() || !IsTradeAllowed() || !TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !AccountInfoInteger(ACCOUNT_TRADE_ALLOWED)) { Refuse(id, "trading is not allowed now (connection, AutoTrading, or the account)"); return; }
    if(IsTradeContextBusy()) { Refuse(id, "the trade context is busy"); return; }
    if(!SymbolSelect(sym, true)) { Refuse(id, "the symbol " + sym + " is not on this account"); return; }
    double lots = StringToDouble(lotsS), sl = StringToDouble(slS), tp = StringToDouble(tpS), step = MarketInfo(sym, MODE_LOTSTEP);
    if(lots < MarketInfo(sym, MODE_MINLOT) || lots > MarketInfo(sym, MODE_MAXLOT) || !OnGrid(lots, step)) { Refuse(id, "the size " + lotsS + " does not fit the symbol's lots now (it is never rounded here)"); return; }
    if(TradeMode(sym) != "full" && !((side == "BUY" && TradeMode(sym) == "longonly") || (side == "SELL" && TradeMode(sym) == "shortonly"))) { Refuse(id, "the symbol does not allow this side now"); return; }
-   if(ExecMode(sym) == "market") { Refuse(id, "market execution: the stop and target cannot be attached to the order"); return; }
+   bool twoStep = ExecMode(sym) == "market"; // market execution takes no stop or target with the order
    RefreshRates();
    int cmd = side == "BUY" ? OP_BUY : OP_SELL;
    double price = cmd == OP_BUY ? MarketInfo(sym, MODE_ASK) : MarketInfo(sym, MODE_BID), ref = cmd == OP_BUY ? MarketInfo(sym, MODE_BID) : MarketInfo(sym, MODE_ASK);
@@ -286,18 +342,20 @@ void Process(string t) {
    int ot, oty; double op, ol;
    if(JRead(id) != "" || FindOrder(id, ot, oty, op, ol)) { Print("BackStage: ticket ", id, " already sent: reconciling instead"); return; }
    // 5. durable before the send: the journal, then BackStage's record; either missing -> nothing sent
-   if(!JWrite(id, "submitting")) { Refuse(id, "could not write the journal file"); return; }
+   if(!JWrite(id, "submitting") || !SWrite(id, sl, tp)) { Refuse(id, "could not write the journal file"); return; }
    string resp;
    if(Post("/submitting", "{\"ticketId\":" + Q(id) + ",\"instance\":" + Q(g_instance) + "}", resp) != 200) { JWrite(id, "not-sent"); Print("BackStage: ticket ", id, " not sent: ", JsonGet(resp, "why")); return; }
    ResetLastError();
-   int ticket = OrderSend(sym, cmd, lots, price, (int)StringToInteger(devS), sl, tp, "BS:" + id, MagicNumber, 0, clrNONE);
+   int ticket = OrderSend(sym, cmd, lots, price, (int)StringToInteger(devS), twoStep ? 0 : sl, twoStep ? 0 : tp, "BS:" + id, MagicNumber, 0, clrNONE);
    int err = GetLastError();
+   string protection = twoStep ? "unprotected" : "with-order";
+   if(ticket > 0 && twoStep) protection = Protect(ticket, sl, tp);
    // 6. the answer: a market order that returns a ticket is an open position (filled); an unclear error is reconciled
    string rep;
    if(ticket > 0) {
       string outcome = "placed", oT = "", oP = "null", oL = "null";
       if(OrderSelect(ticket, SELECT_BY_TICKET)) { outcome = Outcome(OrderType()); oT = TypeName(OrderType()); oP = D(OrderOpenPrice()); oL = D(OrderLots(), 4); }
-      rep = "{\"ticketId\":" + Q(id) + ",\"instance\":" + Q(g_instance) + ",\"outcome\":" + Q(outcome) + ",\"brokerTicket\":" + IntegerToString(ticket) + ",\"orderType\":" + Q(oT) + ",\"openPrice\":" + oP + ",\"lots\":" + oL + "}";
+      rep = "{\"ticketId\":" + Q(id) + ",\"instance\":" + Q(g_instance) + ",\"outcome\":" + Q(outcome) + ",\"brokerTicket\":" + IntegerToString(ticket) + ",\"orderType\":" + Q(oT) + ",\"openPrice\":" + oP + ",\"lots\":" + oL + ",\"protection\":" + Q(protection) + (protection == "closed" ? ",\"message\":\"filled, then closed: the stop could not be attached\"" : "") + "}";
    } else if(err == 128 || err == 142 || err == 143 || err == 6 || err == 4) {
       Print("BackStage: ticket ", id, " send unclear (error ", err, "): will be reconciled against MT4, never re-sent");
       return; // the journal says "submitting": Reconcile() decides from MT4's orders and history
@@ -323,6 +381,7 @@ void OnDeinit(const int reason) { EventKillTimer(); }
 void OnTimer() {
    if(!Hello()) return;
    Reconcile();
+   if(LiveTrading) Guard();
    if(!LiveTrading || g_kill || KillFile() || !g_live) return; // preview mode, or stopped: report only
    string resp;
    if(Post("/next", "{\"instance\":" + Q(g_instance) + ",\"login\":" + IntegerToString(AccountNumber()) + ",\"server\":" + Q(AccountServer()) + "}", resp) != 200) return;

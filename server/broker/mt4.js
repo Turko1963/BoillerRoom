@@ -40,7 +40,7 @@ const fmt = (v, d) => v.toFixed(d);
  *   terminalTradeAllowed, connected, seenAt, specs: { [symbol]: spec } }); spec from MarketInfo/SymbolInfo in that terminal.
  */
 export function previewOrder({ round, terminal, symbolMap = {}, allowlist = [], riskPct = T('riskPct'), live = false, kill = false, magic, now = Date.now() }) {
-  const blocked = [], b = why => blocked.push(why), plan = round?.tradePlan, side = plan?.side;
+  const blocked = [], b = why => blocked.push(why), warnings = [], plan = round?.tradePlan, side = plan?.side;
   if (!round?.ticket || !(side === 'buy' || side === 'sell')) return { ok: false, blocked: ['This round has no ticket to send: it is not a buy or a short.'] };
   if (!terminal) return { ok: false, blocked: ['No MT4 terminal has reported to BackStage: start the EA in your terminal (preview mode).'] };
   const age = (now - Date.parse(terminal.seenAt)) / 1000;
@@ -48,24 +48,27 @@ export function previewOrder({ round, terminal, symbolMap = {}, allowlist = [], 
   if (!allowlist.some(a => String(a.login) === String(terminal.login) && a.server === terminal.server)) b(`Account ${terminal.login} on ${terminal.server} is not on the allowlist (npm run mt4 -- allow <login> <server>).`);
   if (!terminal.connected) b('The terminal is not connected to the broker.');
   if (!terminal.tradeAllowed) b('The account does not allow trading (it may be an investor login).');
-  if (!terminal.expertEnabled) b('The account does not allow trading by Expert Advisors.');
+  // MT4's account flag for EA trading: some brokers report it off and still accept EA orders, so it warns; the broker's answer decides
+  if (!terminal.expertEnabled) warnings.push('The account reports Expert Advisor trading as not allowed. Colmex may still accept the order; if not, it comes back rejected and nothing is open.');
   if (!terminal.terminalTradeAllowed) b('AutoTrading is off in the terminal.');
   const sym = symbolMap[round.tk];
   if (!sym) b(`No Colmex symbol is mapped for ${round.tk}: map it after checking the terminal (npm run mt4 -- map ${round.tk} <symbol>).${terminal.search?.[round.tk]?.length ? ` The terminal has: ${terminal.search[round.tk].join(', ')}.` : ''}`);
   const s = sym ? terminal.specs?.[sym] : null;
   if (sym && !s) b(`The terminal has not reported ${sym} yet: it does within a few seconds of a preview (preview again). If it never does, the symbol is not on this account.`);
   const base = { roundId: round.id, account: { login: terminal.login, server: terminal.server, company: terminal.company, currency: terminal.currency, equity: terminal.equity }, symbol: sym || null, side: SIDE[side] };
-  if (blocked.length || !s) return { ok: false, ...base, blocked };
+  if (blocked.length || !s) return { ok: false, ...base, blocked, warnings };
   // the instrument, as this account trades it
   const need = ['digits', 'point', 'tickSize', 'tickValue', 'contractSize', 'minLot', 'maxLot', 'lotStep', 'stopLevel', 'bid', 'ask', 'quoteTime', 'tradeMode', 'execMode', 'marginPerLot'];
   const missing = need.filter(k => s[k] == null || (typeof s[k] === 'number' && !Number.isFinite(s[k])));
-  if (missing.length) return { ok: false, ...base, blocked: [`The terminal did not report ${missing.join(', ')} for ${sym}: cannot size or check the order.`] };
-  if (!(s.tickSize > 0 && s.tickValue > 0 && s.lotStep > 0 && s.minLot > 0 && s.point > 0)) return { ok: false, ...base, blocked: [`${sym} reports a zero tick size, tick value or lot step: the market may be closed. Try again when it trades.`] };
+  if (missing.length) return { ok: false, ...base, warnings, blocked: [`The terminal did not report ${missing.join(', ')} for ${sym}: cannot size or check the order.`] };
+  if (!(s.tickSize > 0 && s.tickValue > 0 && s.lotStep > 0 && s.minLot > 0 && s.point > 0)) return { ok: false, ...base, warnings, blocked: [`${sym} reports a zero tick size, tick value or lot step: the market may be closed. Try again when it trades.`] };
   const qAge = (now - s.quoteTime) / 1000;
   if (!(qAge <= T('quoteMaxAgeSec'))) b(`The broker's quote for ${sym} is ${Math.round(qAge)} s old: the market may be closed.`);
   if (s.tradeMode === 'disabled' || s.tradeMode === 'closeonly') b(`${sym} is ${s.tradeMode === 'disabled' ? 'not tradable' : 'close-only'} on this account.`);
   if ((side === 'buy' && s.tradeMode === 'shortonly') || (side === 'sell' && s.tradeMode === 'longonly')) b(`${sym} allows ${s.tradeMode === 'longonly' ? 'longs' : 'shorts'} only.`);
-  if (s.execMode === 'market') b(`${sym} uses market execution: MT4 cannot attach a stop and target to the order itself, and a second step would leave the position without a stop. Not sent.`);
+  // market execution: MT4 takes no stop or target with the order, so the EA attaches them right after the fill and closes the
+  // position at once if it cannot (the owner's choice, 2026-12-12); instant execution sends them with the order
+  const twoStep = s.execMode === 'market';
   // prices: the plan's levels on the broker's tick grid, checked against the broker's own quote
   const px = side === 'buy' ? s.ask : s.bid, ref = side === 'buy' ? s.bid : s.ask, d = s.digits;
   const grid = v => Math.round(v / s.tickSize) * s.tickSize, sl = grid(plan.stop), tp = grid(plan.target);
@@ -89,13 +92,15 @@ export function previewOrder({ round, terminal, symbolMap = {}, allowlist = [], 
   const view = {
     ...base, order, contract: { contractSize: s.contractSize, lotStep: s.lotStep, minLot: s.minLot, maxLot: s.maxLot, tickSize: s.tickSize, tickValue: s.tickValue, digits: d, stopLevel: s.stopLevel, execMode: s.execMode, tradeMode: s.tradeMode },
     quote: { bid: s.bid, ask: s.ask, at: new Date(s.quoteTime).toISOString() },
-    entry: `At market, the broker's ${side === 'buy' ? 'ask' : 'bid'} (now ${fmt(px, d)}); deviation up to ${T('deviationPoints')} points under instant execution, else a requote or rejection. No fill price is promised.`,
+    entry: twoStep ? `At market, the broker's ${side === 'buy' ? 'ask' : 'bid'} (now ${fmt(px, d)}). Market execution: the fill price is the broker's, not promised, and no deviation limit applies.`
+      : `At market, the broker's ${side === 'buy' ? 'ask' : 'bid'} (now ${fmt(px, d)}); deviation up to ${T('deviationPoints')} points under instant execution, else a requote or rejection. No fill price is promised.`,
+    stops: twoStep ? 'Attached by the EA right after the fill (market execution takes none with the order); if they cannot be attached, the EA closes the position at once.' : 'Sent with the order.',
     size: { lots: +order.lots, exactLots: +exactLots.toFixed(6), units: +(lots * s.contractSize).toFixed(6), note: lots === exactLots ? 'exact' : `rounded down from ${exactLots.toFixed(4)} to the lot step ${s.lotStep}` },
     risk: { budget: +riskBudget.toFixed(2), atStop: +(lots * lossPerLot).toFixed(2), currency: terminal.currency, pct: +(lots * lossPerLot / terminal.equity * 100).toFixed(3), note: 'To the stop; a gap or slippage can lose more.' },
     margin: +margin.toFixed(2), planLevels: { entry: plan.entry, stop: plan.stop, target: plan.target }, expiry: `${T('ticketTtlSec')} s after approval`,
     live, kill
   };
-  return { ok: blocked.length === 0, ...view, blocked, hash: sha(JSON.stringify(order)) };
+  return { ok: blocked.length === 0, ...view, blocked, warnings, hash: sha(JSON.stringify(order)) };
 }
 
 /** The bridge on a store: previews, approvals, tickets, the EA's protocol. secrets: { eaToken, ticketKey } from the environment. */
@@ -127,7 +132,7 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
     const r = rec?.data || res?.data || {};
     return { ticketId, state, order: t.order, expiresAt: new Date(t.expiresAt).toISOString(), approvedBy: t.approvedBy, approvedAt: t.createdAt,
       refused: has('refused')?.data?.reason || null,
-      broker: outcome ? { ticket: r.brokerTicket ?? null, orderType: r.orderType ?? null, price: fill?.data?.price ?? r.openPrice ?? null, lots: fill?.data?.lots ?? r.lots ?? null, error: r.error ?? null, message: r.message ?? null } : null,
+      broker: outcome ? { ticket: r.brokerTicket ?? null, orderType: r.orderType ?? null, price: fill?.data?.price ?? r.openPrice ?? null, lots: fill?.data?.lots ?? r.lots ?? null, error: r.error ?? null, message: r.message ?? null, protection: r.protection ?? null } : null,
       events: ev.map(e => ({ kind: e.kind, at: e.at, instance: e.instance })) };
   };
   return {
@@ -209,10 +214,10 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
       return { ok: store.mt4Event({ ticketId, kind: 'refused', instance, at: new Date(now()).toISOString(), data: { reason: String(reason || '').slice(0, 200) } }) };
     },
     /** The broker's answer: placed (a pending order), filled (a market order with its price and size), rejected or error. */
-    result({ ticketId, instance, outcome, brokerTicket = null, orderType = null, openPrice = null, lots = null, error = null, message = null }) {
+    result({ ticketId, instance, outcome, brokerTicket = null, orderType = null, openPrice = null, lots = null, error = null, message = null, protection = null }) {
       if (!['placed', 'filled', 'rejected', 'error'].includes(outcome)) return { ok: false, why: 'outcome must be placed, filled, rejected or error' };
       const ev = store.mt4Events(ticketId); if (!ev.some(e => e.kind === 'submitting' && e.instance === instance)) return { ok: false, why: 'no submission by this EA' };
-      const ok = store.mt4Event({ ticketId, kind: 'result', instance, at: new Date(now()).toISOString(), data: { outcome, brokerTicket, orderType, openPrice, lots, error, message } });
+      const ok = store.mt4Event({ ticketId, kind: 'result', instance, at: new Date(now()).toISOString(), data: { outcome, brokerTicket, orderType, openPrice, lots, error, message, protection } });
       if (ok && outcome === 'filled') store.mt4Event({ ticketId, kind: 'fill', instance, at: new Date(now()).toISOString(), data: { price: openPrice, lots, brokerTicket } });
       return { ok };
     },

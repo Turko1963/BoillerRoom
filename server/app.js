@@ -144,7 +144,8 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
     ea.post('/refused', (req, res) => { const r = mt4.refused({ ticketId: String(req.body?.ticketId || ''), instance: req.body?.instance, reason: req.body?.reason }); res.status(r.ok ? 200 : 409).json(r); });
     ea.post('/result', (req, res) => { const b = req.body || {}, n = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
       const r = mt4.result({ ticketId: String(b.ticketId || ''), instance: b.instance, outcome: b.outcome, brokerTicket: n(b.brokerTicket), orderType: str(b.orderType) ? b.orderType : null, openPrice: n(b.openPrice), lots: n(b.lots),
-        error: n(b.error), message: typeof b.message === 'string' ? b.message.slice(0, 200) : null }); res.status(r.ok ? 200 : 409).json(r); });
+        error: n(b.error), message: typeof b.message === 'string' ? b.message.slice(0, 200) : null,
+        protection: ['with-order', 'attached', 'attached-stop-only', 'closed', 'unprotected'].includes(b.protection) ? b.protection : null }); res.status(r.ok ? 200 : 409).json(r); });
     ea.post('/reconcile', (req, res) => { const b = req.body || {}, n = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
       const found = (Array.isArray(b.found) ? b.found : []).slice(0, 20).filter(f => str(f?.ticketId) && ['placed', 'filled', 'rejected', 'error'].includes(f.outcome))
         .map(f => ({ ticketId: f.ticketId, outcome: f.outcome, brokerTicket: n(f.brokerTicket), orderType: str(f.orderType) ? f.orderType : null, openPrice: n(f.openPrice), lots: n(f.lots) }));

@@ -54,9 +54,12 @@ to the lot step, and from what), entry terms (at market, the deviation asked for
 take-profit on the broker's price grid, risk to the stop in the account's currency, margin, contract size, the broker's
 quote and its time, and the expiry. It blocks, with the reason, when anything is missing or cannot be honoured:
 
-- the terminal has not reported in 2 minutes, is not connected, or the account, Expert Advisors or AutoTrading do not allow trading
+- the terminal has not reported in 2 minutes, is not connected, or the account or AutoTrading does not allow trading (the account's
+  Expert Advisor flag only warns: Colmex reports it off; the broker's answer to the first order decides)
 - the account is not on the allowlist; the symbol is not mapped, not on the account, close-only, or one-sided against the order
-- **market execution**: MT4 cannot attach a stop to the order itself there, and a second step would leave the position without a stop
+- (market execution is sent, owner's choice 2026-12-12: Colmex uses it on every share. MT4 takes no stop with such an order, so the EA
+  attaches the stop and target right after the fill, up to 3 tries; if it cannot, it closes the position at once and reports
+  `protection: closed`. Every poll it also protects or closes any of its positions found without a stop, e.g. after a restart.)
 - a stale quote; the broker's price more than 1% from the analysis price; a stop or target inside the broker's minimum distance
 - the smallest lot risks more than the budget (0.5% of equity by default); the size is over the broker's maximum; not enough free margin
 
@@ -111,7 +114,7 @@ tab shows no new order.
   or need a request), and its written terms for EAs. The preview shows the account's own flags; the broker's agreement is yours.
 - **Symbol mapping:** Colmex's exact MT4 symbol for each US share (suffixes such as `.US` or `_CFD` are common); whether it
   is a CFD, its contract size (shares per lot), lot step, minimum and maximum lot, and trading hours.
-- **Execution mode:** instant or market execution. Under market execution this EA does not send (no stop on the order).
+- **Execution mode:** Colmex shares use market execution: the stop goes on a moment after the fill (see above), and the fill price is the broker's.
 - **Execution limits:** the stop level (minimum distance), the freeze level, the maximum deviation honoured, requotes, and
   whether stops are guaranteed (MT4 stops are not, unless the broker says so).
 - **Tick value and currency:** the account currency and the tick value for each symbol (the size depends on them).

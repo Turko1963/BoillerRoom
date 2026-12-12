@@ -95,7 +95,7 @@ test('the approval gate: a ticket or a preview is never executable; approval nee
   const ea = mockEa(env), r = await ea.poll();
   assert.equal(r.sent, true);
   assert.equal(env.mt4.status(r.ticketId).state, 'filled');
-  assert.deepEqual(env.mt4.status(r.ticketId).broker, { ticket: 555, orderType: 'BUY', price: 100.03, lots: 10, error: null, message: null });
+  assert.deepEqual(env.mt4.status(r.ticketId).broker, { ticket: 555, orderType: 'BUY', price: 100.03, lots: 10, error: null, message: null, protection: null });
   env.close();
 });
 
@@ -219,10 +219,16 @@ test('the EA endpoints need the EA token; the room endpoints never see it; token
   env.close();
 });
 
-test('blocked, never bent: market execution, a minimum lot over the budget, a maximum, a stale quote, no mapping', () => {
+test('blocked, never bent: a minimum lot over the budget, a maximum, a stale quote, no mapping', () => {
   const terminal = { login: LOGIN, server: SERVER, currency: 'USD', equity: 10000, freeMargin: 9000, tradeAllowed: true, expertEnabled: true, terminalTradeAllowed: true, connected: true, seenAt: new Date(0).toISOString() };
   const go = (s, o = {}) => previewOrder({ round: XOM, terminal: { ...terminal, seenAt: new Date(1e6).toISOString(), specs: { 'XOM.US': { ...spec(s), quoteTime: 1e6 } } }, symbolMap: { XOM: 'XOM.US' }, allowlist: [{ login: LOGIN, server: SERVER }], magic: 1, now: 1e6, ...o });
-  assert.match(go({ execMode: 'market' }).blocked.join(), /market execution/);
+  // market execution (Colmex): sent without stops, which the EA attaches right after the fill or closes the position
+  const mk = go({ execMode: 'market' });
+  assert.equal(mk.ok, true, mk.blocked.join()); assert.match(mk.stops, /right after the fill .* closes the position at once/); assert.equal(mk.order.sl, '95.00');
+  assert.match(go({}).stops, /Sent with the order/);
+  // the account's EA flag warns, it does not block: the broker's answer decides
+  const ne = go({}, { terminal: { ...terminal, expertEnabled: false, seenAt: new Date(1e6).toISOString(), specs: { 'XOM.US': { ...spec(), quoteTime: 1e6 } } } });
+  assert.equal(ne.ok, true); assert.match(ne.warnings.join(), /Expert Advisor trading as not allowed/);
   assert.match(go({ minLot: 20 }).blocked.join(), /smallest order .* over the 50.00 USD budget/);
   assert.match(go({ maxLot: 5 }).blocked.join(), /over the broker's maximum .* never cut silently/);
   assert.equal(go({ lotStep: 3 }).order.lots, '9', 'rounded down to the lot step at preview, and said so');
@@ -316,5 +322,22 @@ test('all 108 Colmex symbols: the EA is asked for every one, its full report fit
     assert.equal(h.status, 200, JSON.stringify(h.body)); assert.equal(Object.keys(env.mt4.terminal().specs).length, all.length);
     const p = (await env.call('POST', '/mt4/preview', { roundId: env.roundId })).body;
     assert.equal(p.ok, true, p.blocked.join(' ')); assert.equal(p.retry, false); assert.equal(p.order.symbol, 'Exxon#');
+  } finally { env.close(); }
+});
+
+test('market execution: the EA reports how the stop went on, and the room sees it', async () => {
+  const env = await setup({ live: true });
+  try {
+    await env.hello({}, { execMode: 'market' });
+    const pv = (await env.call('POST', '/mt4/preview', { roundId: env.roundId })).body;
+    assert.equal(pv.ok, true, pv.blocked.join());
+    const ap = (await env.call('POST', '/mt4/approve', { roundId: env.roundId, previewId: pv.id, previewHash: pv.hash })).body;
+    const t = (await env.call('POST', '/mt4/ea/next', { instance: 'ea-1', login: LOGIN, server: SERVER }, TOKEN)).body.ticket;
+    assert.equal(t.id, ap.ticketId);
+    await env.call('POST', '/mt4/ea/submitting', { ticketId: t.id, instance: 'ea-1' }, TOKEN);
+    const r = await env.call('POST', '/mt4/ea/result', { ticketId: t.id, instance: 'ea-1', outcome: 'filled', brokerTicket: 9, orderType: 'BUY', openPrice: 100.05, lots: 10, protection: 'closed', message: 'filled, then closed: the stop could not be attached' }, TOKEN);
+    assert.equal(r.status, 200);
+    const st = (await env.call('GET', `/mt4/tickets/${t.id}`)).body;
+    assert.equal(st.state, 'filled'); assert.equal(st.broker.protection, 'closed'); assert.match(st.broker.message, /closed/);
   } finally { env.close(); }
 });
