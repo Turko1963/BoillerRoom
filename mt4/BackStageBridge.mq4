@@ -19,7 +19,7 @@
 //| Advisors > "Allow WebRequest for listed URL".                    |
 //+------------------------------------------------------------------+
 #property copyright "BackStage"
-#property version   "1.00"
+#property version   "1.01"
 #property strict
 
 input string BackStageUrl    = "https://your-backstage-host/api/mt4/ea"; // the EA endpoint (https only)
@@ -42,6 +42,8 @@ string Q(string s) { return "\"" + JsonEsc(s) + "\""; }
 string B(bool b) { return b ? "true" : "false"; }
 string D(double v, int d = 8) { return DoubleToString(v, d); }
 
+// StringSubstr with a length of 0 returns the rest of the string in MQL4: this returns "" instead
+string Sub(string s, int start, int len) { return len > 0 ? StringSubstr(s, start, len) : ""; }
 // the value of "key" in a flat JSON text: a quoted string, or a bare literal (number, true, false, null)
 string JsonGet(string json, string key) {
    int p = StringFind(json, "\"" + key + "\":");
@@ -51,11 +53,11 @@ string JsonGet(string json, string key) {
    if(StringGetCharacter(json, p) == '"') {
       int e = p + 1;
       while(e < StringLen(json) && StringGetCharacter(json, e) != '"') { if(StringGetCharacter(json, e) == '\\') e++; e++; }
-      return StringSubstr(json, p + 1, e - p - 1);
+      return Sub(json, p + 1, e - p - 1);
    }
    int e = p;
    while(e < StringLen(json)) { ushort c = StringGetCharacter(json, e); if(c == ',' || c == '}' || c == ']') break; e++; }
-   return StringSubstr(json, p, e - p);
+   return Sub(json, p, e - p);
 }
 // the object under "key" ({...}), or "" when it is null or missing
 string JsonObj(string json, string key) {
@@ -78,11 +80,12 @@ int JsonStrings(string json, string key, string &out[]) {
    p += StringLen(key) + 4;
    int e = StringFind(json, "]", p);
    if(e < 0) return 0;
-   string body = StringSubstr(json, p, e - p), parts[];
+   string body = Sub(json, p, e - p), parts[];
+   if(body == "") return 0;
    int n = StringSplit(body, ',', parts);
    for(int i = 0; i < n; i++) {
       string s = parts[i]; StringTrimLeft(s); StringTrimRight(s);
-      if(StringLen(s) >= 2) { int k = ArraySize(out); ArrayResize(out, k + 1); out[k] = StringSubstr(s, 1, StringLen(s) - 2); }
+      if(StringLen(s) >= 2) { int k = ArraySize(out); ArrayResize(out, k + 1); out[k] = Sub(s, 1, StringLen(s) - 2); }
    }
    return ArraySize(out);
 }
@@ -119,6 +122,7 @@ int Post(string path, string body, string &resp) {
       return -1;
    }
    resp = CharArrayToString(result, 0, WHOLE_ARRAY, CP_UTF8);
+   if((code == 401 || code == 403) && TimeCurrent() - g_lastWarn > 60) { g_lastWarn = TimeCurrent(); Print("BackStage: the server refused the EA (", code, "). Check BackStageToken: it must be the current MT4_EA_TOKEN."); }
    return code;
 }
 
@@ -201,7 +205,7 @@ bool Hello() {
       + ",\"currency\":" + Q(AccountCurrency()) + ",\"equity\":" + D(AccountEquity(), 2) + ",\"balance\":" + D(AccountBalance(), 2) + ",\"freeMargin\":" + D(AccountFreeMargin(), 2)
       + ",\"leverage\":" + IntegerToString(AccountLeverage()) + ",\"tradeAllowed\":" + B(AccountInfoInteger(ACCOUNT_TRADE_ALLOWED) != 0)
       + ",\"expertEnabled\":" + B(AccountInfoInteger(ACCOUNT_TRADE_EXPERT) != 0) + ",\"terminalTradeAllowed\":" + B(TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) != 0)
-      + ",\"connected\":" + B(IsConnected()) + ",\"liveInput\":" + B(LiveTrading) + ",\"eaVersion\":\"1.00\",\"specs\":{" + specs + "},\"search\":{" + search + "}}";
+      + ",\"connected\":" + B(IsConnected()) + ",\"liveInput\":" + B(LiveTrading) + ",\"eaVersion\":\"1.01\",\"specs\":{" + specs + "},\"search\":{" + search + "}}";
    string resp;
    if(Post("/hello", body, resp) != 200) return false;
    JsonStrings(resp, "wanted", g_wanted);
