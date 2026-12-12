@@ -102,7 +102,8 @@ Keep that contract. If you change the shape of the round, update the frontend in
 
 - MT4 bridge (Colmex, `docs/mt4.md`): `server/broker/mt4.js` (`previewOrder` pure, `createMt4Bridge`: preview, approve,
   the EA's hello/next/submitting/result/reconcile/refused), tables `mt4_previews`, `mt4_tickets`, `mt4_events` (append-only,
-  one claim/submission/result per ticket), the EA in `mt4/BackStageBridge.mq4`, `npm run mt4`. Off unless `MT4_BRIDGE=on`
+  one claim/submission/result per ticket), the EA in `mt4/BackStageBridge.mq4`, `npm run mt4`. Colmex symbol names (`Google#`, `LEUMI#`) in
+  `server/broker/colmex-symbols.json`, applied with `npm run mt4 -- map-colmex`. Off unless `MT4_BRIDGE=on`
   with `MT4_EA_TOKEN` and `MT4_TICKET_KEY`; live execution only via the server's terminal (`npm run mt4 -- live on`). Never
   send an order, turn live on, or deploy this without the owner. `test/mt4.test.js` (mock terminal and EA).
 

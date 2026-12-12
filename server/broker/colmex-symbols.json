@@ -1,0 +1,25 @@
+{
+  "source": "The owner's Colmex MT4 terminal (account on TGLColmex-Live), Symbols window, folders 'US Equities#' and 'TASE', 2026-12-12. Room ticker -> Colmex symbol.",
+  "note": "Applied only by the owner: npm run mt4 -- map-colmex (existing mappings are kept). The preview still checks every price against the terminal and blocks a mismatch.",
+  "us": {
+    "MMM": "3M#", "AMD": "AMD#", "MO": "Altria#", "AMZN": "Amazon#", "AXP": "AmericanEX#", "AAPL": "Apple#", "BAC": "BAC#", "BRK-B": "BRK.B#",
+    "BA": "Boeing#", "AVGO": "Broadcom#", "CAT": "CAT#", "CVX": "Chevron#", "CSCO": "Cisco#", "C": "Citigroup#", "COST": "Costco#", "LLY": "Eli.Lilly#",
+    "XOM": "Exxon#", "GE": "GE#", "GS": "Goldman#", "GOOGL": "Google#", "GOOG": "Google#", "HD": "Home.Depot#", "IBM": "IBM#", "INTC": "Intel#",
+    "JPM": "JPMorgan#", "JNJ": "Johnson&J#", "KO": "KO#", "LMT": "LMT#", "MA": "MA#", "META": "META#", "MCD": "McDonalds#", "MU": "Micron#",
+    "MSFT": "Microsoft#", "NFLX": "NFLX#", "NKE": "NIKE#", "NVDA": "NVDA#", "PFE": "PFE#", "PM": "PM#", "PYPL": "PYPL#", "PEP": "Pepsico#",
+    "QCOM": "QUALCOMM#", "SBUX": "Starbucks#", "TXN": "TXN#", "TSLA": "Tesla#", "UNH": "U.Health#", "UPS": "UPS#", "V": "Visa#", "WFC": "WFC#",
+    "WMT": "Walmart#", "DIS": "WaltDisney#"
+  },
+  "tase": {
+    "ARPT.TA": "AIRPORT.C#", "ALHE.TA": "ALONI.HEZ#", "AMOT.TA": "AMOT#", "ASHG.TA": "ASHTROM.G#", "AZRG.TA": "AZRIELI.G#", "BEZQ.TA": "BEZEQ#",
+    "BIG.TA": "BIG#", "CAMT.TA": "CAMTEK#", "CLIS.TA": "CLAL.INSUR#", "DLEKG.TA": "DELEKG#", "DELG.TA": "DELTA#", "DIMRI.TA": "DIMRI#",
+    "DSCT.TA": "DISCOUNT.B#", "ELAL.TA": "ELAL#", "ESLT.TA": "ELBIT#", "ELTR.TA": "ELECTRA#", "ENRG.TA": "ENERGIX#", "ENLT.TA": "ENLIGHT#",
+    "ENOG.TA": "ENOG#", "FTAL.TA": "FATAL#", "FIBI.TA": "FIBI#", "FIBIH.TA": "FIBI.HOLD#", "FORTY.TA": "FORMULA#", "GVYM.TA": "GVYM#",
+    "HARL.TA": "HAREL#", "ILCO.TA": "ILCO#", "ICL.TA": "ISRA.CHEM#", "ISCN.TA": "ISRAEL.CAN#", "ISRO.TA": "ISRO#", "KEN.TA": "KENON#",
+    "LUMI.TA": "LEUMI#", "MTRX.TA": "MATRIX#", "MTAV.TA": "MEITAV#", "MLSR.TA": "MELISRON#", "MMHD.TA": "MENORA#", "MGDL.TA": "MIGDAL.INS#",
+    "MZTF.TA": "MIZRAHI#", "NWMD.TA": "NEWMED#", "NICE.TA": "NICE#", "NVMI.TA": "NOVA#", "NVPT.TA": "NVPT#", "NXSN.TA": "NXSN#",
+    "OPCE.TA": "OPC.ENERGY#", "ORA.TA": "ORMAT#", "PTNR.TA": "PARTNER#", "PZOL.TA": "PAZ.OIL#", "PHOE.TA": "PHOENIX#", "POLI.TA": "POALIM#",
+    "RIT1.TA": "REIT.1#", "SAE.TA": "SHUFERSAL#", "SKBN.TA": "SKBN#", "SPEN.TA": "SPEN#", "STRS.TA": "STRAUSS#", "SMT.TA": "SUMMIT#",
+    "TDRN.TA": "TADIRAN#", "TASE.TA": "TASE#", "TEVA.TA": "TEVA#", "TSEM.TA": "TOWER#"
+  }
+}

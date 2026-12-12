@@ -4,6 +4,7 @@
 //   npm run mt4 -- allow <login> <server>            the only account and server an order may go to (repeat to add)
 //   npm run mt4 -- disallow <login> <server>
 //   npm run mt4 -- map <TICKER> <MT4 symbol>         e.g. map XOM XOM.US, after checking the symbol in the terminal
+//   npm run mt4 -- map-colmex                        map every Colmex US and Tel Aviv share the owner listed (keeps existing mappings)
 //   npm run mt4 -- search <TICKER>                   ask the EA to list the terminal's symbols that contain TICKER
 //   npm run mt4 -- risk <pct>                        risk per order, % of equity (0.1 to 1)
 //   npm run mt4 -- live on "<how the broker approved it>"   live execution ON (asks you to type the account number)
@@ -11,6 +12,7 @@
 //   npm run mt4 -- kill on | kill off                the kill switch: no new submissions; existing orders untouched
 //   npm run mt4 -- tickets                           the latest tickets and their state
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { openStore } from '../server/store/db.js';
 import { createMt4Bridge, MT4 } from '../server/broker/mt4.js';
@@ -33,8 +35,14 @@ try {
     if (!/^\d{3,12}$/.test(a || '') || !b) throw new Error('usage: allow <login> <server> (the exact server name the terminal shows)');
     const L = (get('mt4.allowlist') || []).filter(x => !(x.login === a && x.server === b));
     set('mt4.allowlist', cmd === 'allow' ? [...L, { login: a, server: b, at: new Date().toISOString() }] : L); console.log(get('mt4.allowlist'));
+  } else if (cmd === 'map-colmex') {
+    // the Colmex names the owner read from his terminal (server/broker/colmex-symbols.json); a mapping already set is kept
+    const c = JSON.parse(readFileSync(new URL('../server/broker/colmex-symbols.json', import.meta.url), 'utf8')), cur = get('mt4.symbols') || {};
+    const add = Object.fromEntries(Object.entries({ ...c.us, ...c.tase }).filter(([k]) => !(k in cur)));
+    set('mt4.symbols', { ...add, ...cur });
+    console.log(`Mapped ${Object.keys(add).length} Colmex symbols (${Object.keys(cur).length} already set, kept). Every preview still checks the symbol and its price in the terminal.`);
   } else if (cmd === 'map') {
-    if (!/^[A-Z0-9.\-]{1,12}$/.test(a || '') || !/^[\w.#\-]{1,30}$/.test(b || '')) throw new Error('usage: map <TICKER> <MT4 symbol>');
+    if (!/^[A-Z0-9.\-]{1,12}$/.test(a || '') || !/^[\w.#&\-]{1,30}$/.test(b || '')) throw new Error('usage: map <TICKER> <MT4 symbol>');
     set('mt4.symbols', { ...(get('mt4.symbols') || {}), [a]: b }); console.log(get('mt4.symbols'));
   } else if (cmd === 'search') {
     if (!/^[A-Z0-9]{1,12}$/.test(a || '')) throw new Error('usage: search <TICKER>');
@@ -60,5 +68,5 @@ try {
   } else if (cmd === 'tickets') {
     const bridge = createMt4Bridge({ store, secrets: { eaToken: 'x', ticketKey: 'x' }, log: () => {} });
     for (const id of store.mt4Tickets(20)) { const s = bridge.status(id); console.log(`${id} ${s.state.padEnd(12)} ${s.order.side} ${s.order.lots} ${s.order.symbol} approved ${s.approvedAt} by ${s.approvedBy}${s.broker ? ` broker #${s.broker.ticket ?? '?'} ${s.broker.price ?? ''} ${s.broker.error ? 'error ' + s.broker.error : ''}` : ''}`); }
-  } else console.log('usage: status | keys | allow | disallow | map | search | risk | live on|off | kill on|off | tickets');
+  } else console.log('usage: status | keys | allow | disallow | map | map-colmex | search | risk | live on|off | kill on|off | tickets');
 } catch (e) { console.error(e.message); process.exitCode = 1; } finally { store.close(); }

@@ -72,6 +72,8 @@ npm run mt4 -- allow <your login> "<exact server name from the terminal>"
 # symbols: any ticker the room trades. Previewing a ticker that is not mapped yet makes the EA list the terminal's
 # matching symbols on its next report; the preview shows them. Check the right one in MT4, then map it once:
 npm run mt4 -- map XOM <the Colmex symbol you checked>      # likewise for any other ticker (NVDA, AAPL, ...)
+npm run mt4 -- map-colmex                 # Colmex names shares by company (Google#, Exxon#, LEUMI#): maps the 50 US and 58 Tel Aviv
+                                          # shares listed in server/broker/colmex-symbols.json (read from the terminal 2026-12-12); keeps existing maps
 npm run mt4 -- risk 0.5                   # % of equity to the stop, 0.1 to 1
 ```
 

@@ -19,7 +19,7 @@
 //| Advisors > "Allow WebRequest for listed URL".                    |
 //+------------------------------------------------------------------+
 #property copyright "BackStage"
-#property version   "1.01"
+#property version   "1.02"
 #property strict
 
 input string BackStageUrl    = "https://your-backstage-host/api/mt4/ea"; // the EA endpoint (https only)
@@ -198,14 +198,17 @@ bool Hello() {
    for(int j = 0; j < ArraySize(g_search); j++) {
       string hits = "";
       int found = 0;
-      for(int k = 0; k < SymbolsTotal(false) && found < 20; k++) { string nm = SymbolName(k, false); if(StringFind(nm, g_search[j]) >= 0) { hits += (hits == "" ? "" : ",") + Q(nm); found++; } }
+      string want = g_search[j]; StringToUpper(want);
+      // Colmex names shares by company (Google#, Exxon#): match the name or the description, ignoring case
+      for(int k = 0; k < SymbolsTotal(false) && found < 20; k++) { string nm = SymbolName(k, false), up = nm, ds = SymbolInfoString(nm, SYMBOL_DESCRIPTION); StringToUpper(up); StringToUpper(ds);
+         if(StringFind(up, want) >= 0 || StringFind(ds, want) >= 0) { hits += (hits == "" ? "" : ",") + Q(nm); found++; } }
       search += (search == "" ? "" : ",") + Q(g_search[j]) + ":[" + hits + "]";
    }
    string body = "{\"instance\":" + Q(g_instance) + ",\"login\":" + IntegerToString(AccountNumber()) + ",\"server\":" + Q(AccountServer()) + ",\"company\":" + Q(AccountCompany())
       + ",\"currency\":" + Q(AccountCurrency()) + ",\"equity\":" + D(AccountEquity(), 2) + ",\"balance\":" + D(AccountBalance(), 2) + ",\"freeMargin\":" + D(AccountFreeMargin(), 2)
       + ",\"leverage\":" + IntegerToString(AccountLeverage()) + ",\"tradeAllowed\":" + B(AccountInfoInteger(ACCOUNT_TRADE_ALLOWED) != 0)
       + ",\"expertEnabled\":" + B(AccountInfoInteger(ACCOUNT_TRADE_EXPERT) != 0) + ",\"terminalTradeAllowed\":" + B(TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) != 0)
-      + ",\"connected\":" + B(IsConnected()) + ",\"liveInput\":" + B(LiveTrading) + ",\"eaVersion\":\"1.01\",\"specs\":{" + specs + "},\"search\":{" + search + "}}";
+      + ",\"connected\":" + B(IsConnected()) + ",\"liveInput\":" + B(LiveTrading) + ",\"eaVersion\":\"1.02\",\"specs\":{" + specs + "},\"search\":{" + search + "}}";
    string resp;
    if(Post("/hello", body, resp) != 200) return false;
    JsonStrings(resp, "wanted", g_wanted);

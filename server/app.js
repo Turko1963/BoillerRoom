@@ -120,7 +120,7 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
 
   // the MT4 Expert Advisor's endpoints (only when the bridge is on): its own token, not a session; nothing else is reachable with it
   if (mt4) {
-    const ea = express.Router(), str = v => typeof v === 'string' && v.length > 0 && v.length <= 64 && /^[\w .:@#\-]+$/.test(v);
+    const ea = express.Router(), str = v => typeof v === 'string' && v.length > 0 && v.length <= 64 && /^[\w .:@#&\-]+$/.test(v);
     ea.use((req, res, next) => (mt4.auth(req.get('authorization')) ? next() : res.status(401).json({ error: 'unauthorized' })));
     ea.post('/hello', (req, res) => {
       const b = req.body || {};

@@ -282,3 +282,21 @@ test('any ticker, not only XOM: an unmapped one is searched in the terminal auto
   assert.equal((await env.call('POST', '/mt4/preview', { roundId: id })).body.order.symbol, 'NVDA.US');
   env.close();
 });
+
+test('Colmex names: the owner-read list maps room tickers to valid MT4 symbols, and a name with & reports in', async () => {
+  const { readFileSync } = await import('node:fs');
+  const c = JSON.parse(readFileSync(new URL('../server/broker/colmex-symbols.json', import.meta.url), 'utf8'));
+  const all = { ...c.us, ...c.tase };
+  for (const [k, v] of Object.entries(all)) {
+    assert.match(k, /^[A-Z0-9.\-]{1,12}$/, k); assert.match(v, /^[\w.#&\-]{1,30}$/, v);
+    assert.equal(/\.TA$/.test(k), k in c.tase, `${k} is in the right market`);
+  }
+  assert.equal(all.GOOG, 'Google#'); assert.equal(all.XOM, 'Exxon#'); assert.equal(all['LUMI.TA'], 'LEUMI#');
+  const env = await setup({ map: false });
+  try {
+    env.store.setSetting('mt4.symbols', { JNJ: 'Johnson&J#' });
+    const h = await env.hello({ specs: { 'Johnson&J#': { ...spec(), quoteTime: env.now() / 1000 } } });
+    assert.equal(h.status, 200);
+    assert.ok(env.mt4.terminal().specs['Johnson&J#']);
+  } finally { env.close(); }
+});
