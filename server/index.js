@@ -44,7 +44,15 @@ if (MARKET === 'live' && (BROKER === 'paper' || (BROKER === 'ctrader' && process
   console.log(`[broker] ${BROKER === 'paper' ? 'paper broker (real prices, no orders leave the server)' : 'cTrader ' + (process.env.CTRADER_ENV || 'demo')}`);
   setInterval(() => broker.tick().catch(e => console.warn('[broker]', e.message)), 5 * 60e3).unref();
 }
-const server = createApp({ store, market, broker }).listen(PORT, HOST, () => {
+// the MT4 bridge (Colmex): only with MT4_BRIDGE=on and both keys in .env (MT4_EA_TOKEN, MT4_TICKET_KEY). It sends nothing
+// itself; the EA in the owner's terminal does, after approval, with live execution turned on by the owner (npm run mt4).
+let mt4 = null;
+if (process.env.MT4_BRIDGE === 'on') {
+  if (!process.env.MT4_EA_TOKEN || !process.env.MT4_TICKET_KEY) console.warn('[mt4] MT4_BRIDGE=on but MT4_EA_TOKEN or MT4_TICKET_KEY is missing: the bridge stays off (npm run mt4 -- keys)');
+  else { const { createMt4Bridge } = await import('./broker/mt4.js'); mt4 = createMt4Bridge({ store, secrets: { eaToken: process.env.MT4_EA_TOKEN, ticketKey: process.env.MT4_TICKET_KEY } });
+    console.log(`[mt4] bridge on; live execution ${store.setting('mt4.live')?.on ? 'ON' : 'off'}; kill switch ${store.setting('mt4.kill')?.on ? 'ON' : 'off'}`); }
+}
+const server = createApp({ store, market, broker, mt4 }).listen(PORT, HOST, () => {
   console.log(`Boiler Room listening on http://${HOST}:${PORT} (market: ${market.name}, db: ${DB_PATH})`);
 });
 

@@ -1158,9 +1158,9 @@ function renderMemo(){
     ${d.sources&&d.sources.length?`<h3>Data sources</h3>${d.instrument&&(d.instrument.type||d.instrument.exchange)?`<div class="vleg">${esc([d.instrument.type,d.instrument.exchange,d.instrument.currency].filter(Boolean).join(' · '))}</div>`:''}${d.sources.map(s=>`<div class="sb-row"><b>${esc(s.name)}</b><span>${esc(s.what)}${s.asOf?' · as of '+esc(s.asOf):''} · ${esc(s.freshness)}</span></div>`).join('')}`:''}
     ${d.alerts&&d.alerts.length?d.alerts.map(a=>`<div class="pl-w">Ignored text from ${esc(a.source)} that tried to give instructions: “${esc(a.text)}”</div>`).join(''):''}
     <h3>What the debate changed</h3>${d.changes.length?`<ul class="chg">${d.changes.map(x=>`<li>${x}</li>`).join('')}</ul>`:'<div class="vleg">Nobody changed position.</div>'}
-    ${d.ticket?`<h3>Trade ticket</h3><div class="ticket">${Object.entries(d.ticket).map(([k,v])=>`<div><small>${k}</small><strong>${v}</strong></div>`).join('')}</div><div class="vleg" id="mszl"></div><div class="fill" id="fill"><i></i></div><div id="bkcard"></div>`:''}
+    ${d.ticket?`<h3>Trade ticket</h3><div class="ticket">${Object.entries(d.ticket).map(([k,v])=>`<div><small>${k}</small><strong>${v}</strong></div>`).join('')}</div><div class="vleg" id="mszl"></div><div class="fill" id="fill"><i></i></div><div id="bkcard"></div><div id="mtcard"></div>`:''}
     <div class="acts">${d.ticket?'<button class="go" id="approve">Approve ticket</button>':''}<button class="ghost" id="again">Run again</button></div>`;
-  if(d.ticket){bkPreview();loadSize();szLine()}
+  if(d.ticket){bkPreview();mtPreview();loadSize();szLine()}
   requestAnimationFrame(()=>requestAnimationFrame(()=>{$('#ringp').style.strokeDashoffset=239*(1-d.conv/100);count($('#ringn'),d.conv,v=>Math.round(v)+'%',1400)}));
 }
 /* the same company on its other exchange: Tel Aviv in shekels against New York in dollars */
@@ -1223,6 +1223,32 @@ async function bkPreview(){
     ${v.symbol?`<div class="ticket">${bkStat('Symbol',esc(v.symbol))}${bkStat('Order',`${side} ${v.method==='B'?v.sendUnits+' of '+v.units:v.units} at market`)}${bkStat('Price now',usd(v.price,''))}${bkStat('Stop at the broker',usd(v.stop,''))}${bkStat('Risk',`${bkMoney(v.riskUsd)} (${v.riskPct}%)`)}${bkStat('Position value',bkMoney(v.notional))}</div>`:''}
     ${v.blocked.length?v.blocked.map(b=>`<p class="no">✕ ${esc(b)}</p>`).join(''):`<ul>${v.plan.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`}
     <div class="acts"><button class="go" id="bksend" ${v.ok&&BK.canTrade?'':'disabled'} title="${BK.canTrade?'':'Sign in with your own code to send orders'}">${v.env==='paper'?'Send to paper broker':'Send to broker'}</button><button class="ghost" id="bkpaper">Paper only</button></div></div>`}
+/* the MT4 bridge (Colmex): the exact order the EA would send, from the terminal's own account and specs. A preview is never
+   an order; one approval sends one order, once, and only with live execution on (set by the owner on the server). */
+let MT=null,mtArm=0,mtPoll=0;
+async function mtPreview(){const el=$('#mtcard'),d=data;if(!el||!d||!d.ticket)return;mtArm=0;clearTimeout(mtPoll);
+  let st;try{st=await API.req('/mt4/status')}catch(e){st=null}if(!st||!st.enabled){el.innerHTML='';return}
+  el.innerHTML='<div class="bk"><h4>Order for MT4<span>checking…</span></h4></div>';
+  let v;try{v=await API.req('/mt4/preview',{roundId:d.id})}catch(e){if(data===d)el.innerHTML=`<div class="bk"><h4>Order for MT4</h4><p class="no">${esc(e.message)}</p></div>`;return}
+  if(data!==d)return;MT={v,st};const O=v.order,live=st.live&&!st.kill,R=v.risk;
+  el.innerHTML=`<div class="bk"><h4>Order for MT4 (${esc(v.account?.company||'broker')})<span>${st.kill?'KILL SWITCH ON':live?'LIVE: REAL ACCOUNT':'PREVIEW ONLY'}</span></h4>
+    ${v.account?`<div class="vleg">Account ${esc(String(v.account.login))} on ${esc(v.account.server)} · equity ${esc(String(v.account.equity))} ${esc(v.account.currency||'')}</div>`:''}
+    ${O?`<div class="ticket">${bkStat('Symbol',esc(O.symbol))}${bkStat('Side',esc(O.side))}${bkStat('Order',esc(O.type==='MARKET'?'Market':O.type))}${bkStat('Lots',`${esc(O.lots)}`)}${bkStat('Stop-loss',esc(O.sl))}${bkStat('Take-profit',esc(O.tp))}${bkStat('Risk to the stop',`${R.atStop} ${esc(R.currency)} (${R.pct}%)`)}${bkStat('Margin',`${v.margin} ${esc(R.currency)}`)}</div>
+    <div class="vleg">${esc(v.entry)} Size: ${esc(v.size.note)} (${v.size.units} units, contract ${v.contract.contractSize} a lot). Expiry: ${esc(v.expiry)}. Quote ${esc(String(v.quote.bid))} / ${esc(String(v.quote.ask))} at ${esc(v.quote.at)}. ${esc(R.note)}</div>`:''}
+    ${v.blocked.length?v.blocked.map(b=>`<p class="no">✕ ${esc(b)}</p>`).join(''):''}
+    <div class="acts">${live&&v.ok&&st.canTrade?`<button class="go" id="mtok">Approve this one live order</button>`:''}<button class="ghost" id="mtre">Preview again</button>${st.live&&!st.kill?'<button class="ghost" id="mtkill">Kill switch</button>':''}</div>
+    <div class="vleg" id="mtst">${live?'One approval sends one order, once. A preview, a vote or a ticket is never an order.':'Preview only: no order can be sent. Live execution is turned on by the owner on the server.'}</div></div>`}
+async function mtApprove(btn){if(!MT||!MT.v.ok)return;const O=MT.v.order;
+  if(!mtArm){mtArm=1;btn.textContent=`Confirm: ${O.side} ${O.lots} ${O.symbol} on ${O.login} (real account)`;setTimeout(()=>{if(mtArm===1&&btn.isConnected){mtArm=0;btn.textContent='Approve this one live order'}},6000);sfx('tick');return}
+  mtArm=2;btn.disabled=true;btn.textContent='Approving';
+  try{const t=await API.req('/mt4/approve',{roundId:data.id,previewId:MT.v.id,previewHash:MT.v.hash});btn.textContent=`Approved: ticket ${t.ticketId}`;mtWatch(t.ticketId)}
+  catch(e){toast(e.message);btn.textContent='Not approved';if(e.status===409)setTimeout(mtPreview,1500)}}
+function mtWatch(id){const el=$('#mtst');if(!el)return;
+  API.req('/mt4/tickets/'+id).then(s=>{const B=s.broker;el.innerHTML=`Ticket ${esc(id)}: <b>${esc(s.state)}</b>${B?` · broker ticket ${esc(String(B.ticket??'?'))}${B.price!=null?` · ${s.state==='filled'?'filled':'price'} ${esc(String(B.price))}`:''}${B.lots!=null?` · ${esc(String(B.lots))} lots`:''}${B.error!=null?` · error ${esc(String(B.error))} ${esc(B.message||'')}`:''}`:''}${s.refused?` · ${esc(s.refused)}`:''} · expires ${esc(s.expiresAt)}`;
+    if(['approved','claimed','submitting','placed'].includes(s.state))mtPoll=setTimeout(()=>mtWatch(id),3000)}).catch(()=>{mtPoll=setTimeout(()=>mtWatch(id),5000)})}
+$('#memo').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.id==='mtok')return mtApprove(b);if(b.id==='mtre')return mtPreview();
+  if(b.id==='mtkill'){if(!confirm('Stop all new MT4 orders now? Existing orders and positions are not touched.'))return;try{await API.req('/mt4/kill',{on:true});toast('Kill switch on: no new orders');mtPreview()}catch(x){toast(x.message)}}});
 async function bkSend(btn){
   if(!bkPv||!bkPv.ok)return;
   if(!bkArm){bkArm=1;btn.textContent=`Confirm: ${bkPv.side} ${bkPv.method==='B'?bkPv.sendUnits:bkPv.units} ${bkPv.symbol}`;setTimeout(()=>{if(bkArm===1&&btn.isConnected){bkArm=0;btn.textContent=bkPv.env==='paper'?'Send to paper broker':'Send to broker'}},6000);sfx('tick');return}

@@ -1,0 +1,64 @@
+// The MT4 bridge, from the server's terminal (in the app folder). Only the owner, at the server, turns live execution on.
+//   npm run mt4 -- status
+//   npm run mt4 -- keys                              new EA token and ticket key, shown ONCE: put them in .env and the EA's inputs
+//   npm run mt4 -- allow <login> <server>            the only account and server an order may go to (repeat to add)
+//   npm run mt4 -- disallow <login> <server>
+//   npm run mt4 -- map <TICKER> <MT4 symbol>         e.g. map XOM XOM.US, after checking the symbol in the terminal
+//   npm run mt4 -- search <TICKER>                   ask the EA to list the terminal's symbols that contain TICKER
+//   npm run mt4 -- risk <pct>                        risk per order, % of equity (0.1 to 1)
+//   npm run mt4 -- live on "<how the broker approved it>"   live execution ON (asks you to type the account number)
+//   npm run mt4 -- live off
+//   npm run mt4 -- kill on | kill off                the kill switch: no new submissions; existing orders untouched
+//   npm run mt4 -- tickets                           the latest tickets and their state
+import { randomBytes } from 'node:crypto';
+import { createInterface } from 'node:readline/promises';
+import { openStore } from '../server/store/db.js';
+import { createMt4Bridge, MT4 } from '../server/broker/mt4.js';
+
+const store = openStore(process.env.DB_PATH || 'data/boilerroom.db');
+const [cmd, a, b, ...rest] = process.argv.slice(2);
+const set = (k, v) => store.setSetting(k, v), get = k => store.setting(k);
+try {
+  if (cmd === 'status') {
+    const t = get('mt4.terminal');
+    console.log(JSON.stringify({ bridge: process.env.MT4_BRIDGE === 'on' ? 'on' : 'off (MT4_BRIDGE=on in .env)', keys: !!(process.env.MT4_EA_TOKEN && process.env.MT4_TICKET_KEY),
+      live: get('mt4.live') || { on: false }, kill: get('mt4.kill') || { on: false }, allowlist: get('mt4.allowlist') || [], symbols: get('mt4.symbols') || {}, riskPct: get('mt4.riskPct') ?? MT4.riskPct.value,
+      terminal: t && { login: t.login, server: t.server, company: t.company, currency: t.currency, seenAt: t.seenAt, connected: t.connected, tradeAllowed: t.tradeAllowed, expertEnabled: t.expertEnabled,
+        terminalTradeAllowed: t.terminalTradeAllowed, liveInput: t.liveInput, eaVersion: t.eaVersion, specs: Object.keys(t.specs || {}), search: t.search } }, null, 2));
+  } else if (cmd === 'keys') {
+    // shown once, never stored by this script and never logged by the app (it keeps only a hash of the token)
+    const tok = randomBytes(24).toString('hex'), key = randomBytes(32).toString('hex');
+    console.log(`Add to .env (and restart):\n  MT4_BRIDGE=on\n  MT4_EA_TOKEN=${tok}\n  MT4_TICKET_KEY=${key}\nPut the same two values in the EA's inputs (BackStageToken, TicketKey).\nThey are shown only now. Do not paste them in a chat or a ticket.`);
+  } else if (cmd === 'allow' || cmd === 'disallow') {
+    if (!/^\d{3,12}$/.test(a || '') || !b) throw new Error('usage: allow <login> <server> (the exact server name the terminal shows)');
+    const L = (get('mt4.allowlist') || []).filter(x => !(x.login === a && x.server === b));
+    set('mt4.allowlist', cmd === 'allow' ? [...L, { login: a, server: b, at: new Date().toISOString() }] : L); console.log(get('mt4.allowlist'));
+  } else if (cmd === 'map') {
+    if (!/^[A-Z0-9.\-]{1,12}$/.test(a || '') || !/^[\w.#\-]{1,30}$/.test(b || '')) throw new Error('usage: map <TICKER> <MT4 symbol>');
+    set('mt4.symbols', { ...(get('mt4.symbols') || {}), [a]: b }); console.log(get('mt4.symbols'));
+  } else if (cmd === 'search') {
+    if (!/^[A-Z0-9]{1,12}$/.test(a || '')) throw new Error('usage: search <TICKER>');
+    set('mt4.search', [...new Set([...(get('mt4.search') || []), a])].slice(-20)); console.log('The EA will list matching symbols on its next report: npm run mt4 -- status');
+  } else if (cmd === 'risk') {
+    const v = Number(a); if (!(v >= MT4.riskPct.min && v <= MT4.riskPct.max)) throw new Error(`risk must be between ${MT4.riskPct.min} and ${MT4.riskPct.max}`);
+    set('mt4.riskPct', v); console.log(`Risk per order: ${v}% of equity.`);
+  } else if (cmd === 'kill') {
+    if (a !== 'on' && a !== 'off') throw new Error('usage: kill on | kill off');
+    set('mt4.kill', { on: a === 'on', at: new Date().toISOString(), by: 'owner (terminal)' }); console.log(`Kill switch ${a.toUpperCase()}. Existing orders and positions are not touched.`);
+  } else if (cmd === 'live') {
+    if (a === 'off') { set('mt4.live', { on: false, at: new Date().toISOString(), by: 'owner (terminal)' }); console.log('Live execution OFF: previews only.'); }
+    else if (a === 'on') {
+      const approval = [b, ...rest].join(' ').trim();
+      if (approval.length < 10) throw new Error('usage: live on "<how and when the broker approved automated trading on this account>"');
+      const allow = get('mt4.allowlist') || []; if (!allow.length) throw new Error('No account on the allowlist yet.');
+      if (!process.stdin.isTTY) throw new Error('Run this in a terminal: you will be asked to type the account number.');
+      const rl = createInterface({ input: process.stdin, output: process.stdout });
+      const typed = (await rl.question(`Live orders will go to ${allow.map(x => `${x.login} on ${x.server}`).join(', ')}.\nType the account number to turn live execution ON: `)).trim(); rl.close();
+      if (!allow.some(x => x.login === typed)) throw new Error('Not turned on: the number does not match the allowlist.');
+      set('mt4.live', { on: true, at: new Date().toISOString(), by: 'owner (terminal)', brokerApproval: approval, account: typed }); console.log('Live execution ON. Each order still needs its own approval in BackStage, and LiveTrading=true in the EA.');
+    } else throw new Error('usage: live on "<broker approval>" | live off');
+  } else if (cmd === 'tickets') {
+    const bridge = createMt4Bridge({ store, secrets: { eaToken: 'x', ticketKey: 'x' }, log: () => {} });
+    for (const id of store.mt4Tickets(20)) { const s = bridge.status(id); console.log(`${id} ${s.state.padEnd(12)} ${s.order.side} ${s.order.lots} ${s.order.symbol} approved ${s.approvedAt} by ${s.approvedBy}${s.broker ? ` broker #${s.broker.ticket ?? '?'} ${s.broker.price ?? ''} ${s.broker.error ? 'error ' + s.broker.error : ''}` : ''}`); }
+  } else console.log('usage: status | keys | allow | disallow | map | search | risk | live on|off | kill on|off | tickets');
+} catch (e) { console.error(e.message); process.exitCode = 1; } finally { store.close(); }

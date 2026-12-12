@@ -192,6 +192,19 @@ export function openStore(path) {
       commission_cum REAL NOT NULL, slippage_cum REAL NOT NULL, deposits REAL NOT NULL, flow_today REAL NOT NULL, spy REAL, ta35 REAL, created_at TEXT NOT NULL,
       PRIMARY KEY (series, snap_date)
     );
+    -- the MT4 bridge (server/broker/mt4.js): previews (never executable), approved tickets (immutable, signed) and every
+    -- step of a ticket (claimed, submitting, result, fill, reconciled, needs_review): all append-only; one of each step a ticket
+    CREATE TABLE IF NOT EXISTS mt4_previews (
+      id TEXT PRIMARY KEY, round_id TEXT NOT NULL, created_at TEXT NOT NULL, hash TEXT, ok INTEGER NOT NULL, body TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS mt4_tickets (
+      id TEXT PRIMARY KEY, preview_id TEXT NOT NULL, round_id TEXT NOT NULL, created_at TEXT NOT NULL, approved_by TEXT NOT NULL,
+      expires_at INTEGER NOT NULL, ord TEXT NOT NULL, signature TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS mt4_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, ticket_id TEXT NOT NULL, kind TEXT NOT NULL, instance TEXT, at TEXT NOT NULL, data TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS mt4_events_once ON mt4_events (ticket_id, kind) WHERE kind IN ('claimed', 'submitting', 'result', 'fill', 'needs_review', 'refused');
     -- small server settings (the engine's paper account and its limits)
     CREATE TABLE IF NOT EXISTS settings (
       key         TEXT PRIMARY KEY,
@@ -250,7 +263,7 @@ export function openStore(path) {
     DROP TABLE paper_cash_flows_old;`);
   for (const t of ['paper_fills', 'paper_skips', 'paper_exits']) if (!cols(t).includes('series')) db.exec(`ALTER TABLE ${t} ADD COLUMN series TEXT NOT NULL DEFAULT ${OLD}`);
   for (const t of ['paper_fills', 'paper_exits']) if (!cols(t).includes('commission_basis')) db.exec(`ALTER TABLE ${t} ADD COLUMN commission_basis TEXT`);
-  for (const t of ['paper_cash_flows', 'paper_fills', 'paper_skips', 'paper_exits', 'paper_snapshots']) db.exec(`
+  for (const t of ['paper_cash_flows', 'paper_fills', 'paper_skips', 'paper_exits', 'paper_snapshots', 'mt4_previews', 'mt4_tickets', 'mt4_events']) db.exec(`
     CREATE TRIGGER IF NOT EXISTS ${t}_no_update BEFORE UPDATE ON ${t} BEGIN SELECT RAISE(ABORT, 'the paper account is append-only'); END;
     CREATE TRIGGER IF NOT EXISTS ${t}_no_delete BEFORE DELETE ON ${t} BEGIN SELECT RAISE(ABORT, 'the paper account is append-only'); END;`);
   // which member opened the session (null: the shared code)
@@ -394,6 +407,19 @@ export function openStore(path) {
     paperSkips: (series = null) => db.prepare(`SELECT * FROM paper_skips ${series ? 'WHERE series = ?' : ''} ORDER BY id`).all(...(series ? [series] : [])).map(camel),
     paperExits: (series = null) => db.prepare(`SELECT * FROM paper_exits ${series ? 'WHERE series = ?' : ''} ORDER BY id`).all(...(series ? [series] : [])).map(camel),
     paperSnapshots: (series = null) => db.prepare(`SELECT * FROM paper_snapshots ${series ? 'WHERE series = ?' : ''} ORDER BY snap_date`).all(...(series ? [series] : [])).map(s => ({ ...camel(s), date: s.snap_date, positions: JSON.parse(s.positions) })),
+    // the MT4 bridge
+    mt4Preview: p => db.prepare('INSERT INTO mt4_previews (id, round_id, created_at, hash, ok, body) VALUES (?, ?, ?, ?, ?, ?)').run(p.id, p.roundId, p.at, p.hash, p.ok ? 1 : 0, JSON.stringify(p.body)),
+    mt4PreviewRow: id => { const r = db.prepare('SELECT * FROM mt4_previews WHERE id = ?').get(id); return r && { id: r.id, roundId: r.round_id, hash: r.hash, ok: !!r.ok, body: JSON.parse(r.body) }; },
+    mt4Ticket_create: t => db.prepare('INSERT INTO mt4_tickets (id, preview_id, round_id, created_at, approved_by, expires_at, ord, signature) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(t.id, t.previewId, t.roundId, t.createdAt, t.approvedBy, t.expiresAt, JSON.stringify(t.order), t.signature),
+    mt4Ticket: id => { const r = db.prepare('SELECT * FROM mt4_tickets WHERE id = ?').get(id); return r && { id: r.id, roundId: r.round_id, createdAt: r.created_at, approvedBy: r.approved_by, expiresAt: r.expires_at, order: JSON.parse(r.ord), signature: r.signature }; },
+    // tickets not yet claimed and not expired (seconds), oldest first
+    mt4OpenTickets: nowSec => db.prepare("SELECT t.* FROM mt4_tickets t WHERE t.expires_at >= ? AND NOT EXISTS (SELECT 1 FROM mt4_events e WHERE e.ticket_id = t.id AND e.kind = 'claimed') ORDER BY t.created_at")
+      .all(nowSec * 1000).map(r => ({ id: r.id, expiresAt: r.expires_at, order: JSON.parse(r.ord), signature: r.signature })),
+    mt4Tickets: (limit = 50) => db.prepare('SELECT id FROM mt4_tickets ORDER BY created_at DESC LIMIT ?').all(limit).map(r => r.id),
+    // one row per step; a second claim, submission, result, fill or review of the same ticket is refused (returns false)
+    mt4Event: e => { try { db.prepare('INSERT INTO mt4_events (ticket_id, kind, instance, at, data) VALUES (?, ?, ?, ?, ?)').run(e.ticketId, e.kind, e.instance || null, e.at, JSON.stringify(e.data || {})); return true; } catch (x) { if (/UNIQUE/.test(x.message)) return false; throw x; } },
+    mt4Events: id => db.prepare('SELECT * FROM mt4_events WHERE ticket_id = ? ORDER BY id').all(id).map(r => ({ kind: r.kind, instance: r.instance, at: r.at, data: JSON.parse(r.data || '{}') })),
     // for tests: run a statement directly (the triggers still apply)
     tryRaw: sql => db.exec(sql),
     annotate: (roundId, kind, reason, evidence = null, by = null) => db.prepare('INSERT INTO prediction_annotations (round_id, kind, reason, evidence, by, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(roundId, kind, reason, evidence, by, new Date().toISOString()).lastInsertRowid,

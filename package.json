@@ -17,7 +17,8 @@
     "predictions": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning scripts/predictions.mjs",
     "rules:release": "node scripts/release-rules.mjs",
     "engine": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning scripts/engine.mjs",
-    "paper": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning scripts/paper.mjs"
+    "paper": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning scripts/paper.mjs",
+    "mt4": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning scripts/mt4.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",

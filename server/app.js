@@ -75,7 +75,7 @@ function passwordGate(password) {
  * code: the members' six digit code (ACCESS_CODE). openRoom: tests only, skips the session check.
  * password: optional HTTP Basic Auth in front of everything (ACCESS_PASSWORD), the older lock.
  */
-export function createApp({ store, market, password = process.env.ACCESS_PASSWORD, code, openRoom = false, watch = null, crowdSources = null, broker = null, translator = undefined }) {
+export function createApp({ store, market, password = process.env.ACCESS_PASSWORD, code, openRoom = false, watch = null, crowdSources = null, broker = null, translator = undefined, mt4 = null }) {
   // Hebrew: the model that translates a round's text (Claude, else Gemini); tests pass a fake, null means none
   const tr = translator !== undefined ? translator : claudeAi.ready() ? claudeAi.ask : geminiAi.ready() ? geminiAi.ask : null;
   const toLang = (obj, lang) => (lang === 'he' ? translateRound(obj, { lang, ask: tr, cache: store.translations, log: m => console.warn(m) }) : obj);
@@ -118,6 +118,37 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
     res.json({ ok: store.dropWatch(watchHash(req.params.token)) });
   });
 
+  // the MT4 Expert Advisor's endpoints (only when the bridge is on): its own token, not a session; nothing else is reachable with it
+  if (mt4) {
+    const ea = express.Router(), str = v => typeof v === 'string' && v.length > 0 && v.length <= 64 && /^[\w .:@#\-]+$/.test(v);
+    ea.use((req, res, next) => (mt4.auth(req.get('authorization')) ? next() : res.status(401).json({ error: 'unauthorized' })));
+    ea.post('/hello', (req, res) => {
+      const b = req.body || {};
+      if (!str(String(b.login ?? '')) || !str(b.server) || !str(b.instance)) return res.status(400).json({ error: 'login, server and instance are required' });
+      const specs = b.specs && typeof b.specs === 'object' && !Array.isArray(b.specs) ? b.specs : {};
+      if (Object.keys(specs).length > 50 || Object.keys(specs).some(k => !str(k))) return res.status(400).json({ error: 'bad specs' });
+      const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : null), bool = v => v === true;
+      const S = Object.fromEntries(Object.entries(specs).map(([k, v]) => [k, { digits: num(v.digits), point: num(v.point), tickSize: num(v.tickSize), tickValue: num(v.tickValue), contractSize: num(v.contractSize),
+        minLot: num(v.minLot), maxLot: num(v.maxLot), lotStep: num(v.lotStep), stopLevel: num(v.stopLevel), freezeLevel: num(v.freezeLevel), bid: num(v.bid), ask: num(v.ask), quoteTime: num(v.quoteTime) != null ? num(v.quoteTime) * 1000 : null,
+        tradeMode: ['full', 'longonly', 'shortonly', 'closeonly', 'disabled'].includes(v.tradeMode) ? v.tradeMode : null, execMode: ['request', 'instant', 'market', 'exchange'].includes(v.execMode) ? v.execMode : null,
+        marginPerLot: num(v.marginPerLot), currencyProfit: str(v.currencyProfit) ? v.currencyProfit : null }]));
+      const search = b.search && typeof b.search === 'object' ? Object.fromEntries(Object.entries(b.search).slice(0, 20).map(([k, v]) => [String(k).slice(0, 12), (Array.isArray(v) ? v : []).filter(str).slice(0, 20)])) : {};
+      res.json(mt4.hello({ instance: b.instance, login: String(b.login), server: b.server, company: str(b.company) ? b.company : null, name: null, currency: str(b.currency) ? b.currency : null,
+        equity: num(b.equity), balance: num(b.balance), freeMargin: num(b.freeMargin), leverage: num(b.leverage), tradeAllowed: bool(b.tradeAllowed), expertEnabled: bool(b.expertEnabled),
+        terminalTradeAllowed: bool(b.terminalTradeAllowed), connected: bool(b.connected), liveInput: bool(b.liveInput), eaVersion: str(b.eaVersion) ? b.eaVersion : null, specs: S, search }));
+    });
+    ea.post('/next', (req, res) => res.json(mt4.next({ instance: req.body?.instance, login: req.body?.login != null ? String(req.body.login) : null, server: req.body?.server })));
+    ea.post('/submitting', (req, res) => { const r = mt4.submitting({ ticketId: String(req.body?.ticketId || ''), instance: req.body?.instance }); res.status(r.ok ? 200 : 409).json(r); });
+    ea.post('/refused', (req, res) => { const r = mt4.refused({ ticketId: String(req.body?.ticketId || ''), instance: req.body?.instance, reason: req.body?.reason }); res.status(r.ok ? 200 : 409).json(r); });
+    ea.post('/result', (req, res) => { const b = req.body || {}, n = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+      const r = mt4.result({ ticketId: String(b.ticketId || ''), instance: b.instance, outcome: b.outcome, brokerTicket: n(b.brokerTicket), orderType: str(b.orderType) ? b.orderType : null, openPrice: n(b.openPrice), lots: n(b.lots),
+        error: n(b.error), message: typeof b.message === 'string' ? b.message.slice(0, 200) : null }); res.status(r.ok ? 200 : 409).json(r); });
+    ea.post('/reconcile', (req, res) => { const b = req.body || {}, n = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+      const found = (Array.isArray(b.found) ? b.found : []).slice(0, 20).filter(f => str(f?.ticketId) && ['placed', 'filled', 'rejected', 'error'].includes(f.outcome))
+        .map(f => ({ ticketId: f.ticketId, outcome: f.outcome, brokerTicket: n(f.brokerTicket), orderType: str(f.orderType) ? f.orderType : null, openPrice: n(f.openPrice), lots: n(f.lots) }));
+      res.json(mt4.reconcile({ instance: b.instance, found, uncertain: (Array.isArray(b.uncertain) ? b.uncertain : []).filter(str).slice(0, 20) })); });
+    api.use('/mt4/ea', ea);
+  }
   if (!openRoom) api.use(auth.apiGuard);
 
   // members start a watch from the room: returns the key the browser keeps, and the first reading
@@ -321,6 +352,29 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
     const p = String(req.query.period || 'day');
     if (!['day', 'week'].includes(p)) return res.status(400).json({ error: 'period must be day or week' });
     const s = paperSummary(store, p); res.json({ period: s.period, from: s.from || null, to: s.to || null, text: s.text });
+  });
+  // the MT4 bridge for the room: status, preview (never executable), approve one order (a trader or an admin, live on),
+  // a ticket's state, and the kill switch (anyone in the room can stop new orders; only the server's terminal turns it off)
+  api.get('/mt4/status', (req, res) => res.json(mt4 ? { enabled: true, ...mt4.settings(), terminal: (t => t && { login: t.login, server: t.server, company: t.company, currency: t.currency, equity: t.equity, seenAt: t.seenAt, connected: t.connected,
+    tradeAllowed: t.tradeAllowed, expertEnabled: t.expertEnabled, terminalTradeAllowed: t.terminalTradeAllowed, liveInput: t.liveInput, eaVersion: t.eaVersion })(mt4.terminal()), canTrade: ['trader', 'admin'].includes(req.who?.role ?? (openRoom ? 'admin' : 'viewer')) } : { enabled: false }));
+  const mt4On = (req, res, next) => (mt4 ? next() : res.status(503).json({ error: 'The MT4 bridge is not set up on this server' }));
+  api.post('/mt4/preview', mt4On, (req, res) => {
+    const id = String(req.body?.roundId || ''); if (!ROUND_ID.test(id)) return res.status(400).json({ error: 'roundId is required' });
+    const r = store.getRound(id); if (!r) return res.status(404).json({ error: 'Round not found' });
+    if (!r.tradePlan) r.tradePlan = tradePlan(r);
+    res.json(mt4.preview(r));
+  });
+  api.post('/mt4/approve', mt4On, trade, (req, res) => {
+    const b = req.body || {}, id = String(b.roundId || '');
+    if (!ROUND_ID.test(id) || typeof b.previewId !== 'string' || !/^[0-9a-f]{16}$/.test(b.previewId) || typeof b.previewHash !== 'string' || !/^[0-9a-f]{64}$/.test(b.previewHash)) return res.status(400).json({ error: 'roundId, previewId and previewHash are required' });
+    const r = store.getRound(id); if (!r) return res.status(404).json({ error: 'Round not found' });
+    if (!r.tradePlan) r.tradePlan = tradePlan(r);
+    try { res.status(201).json(mt4.approve(r, { previewId: b.previewId, previewHash: b.previewHash, who: who(req) })); } catch (e) { res.status(e.status || 500).json({ error: e.message, ...(e.preview ? { preview: e.preview } : {}) }); }
+  });
+  api.get('/mt4/tickets/:id', mt4On, (req, res) => { const s = /^[0-9a-f]{12}$/.test(req.params.id) ? mt4.status(req.params.id) : null; s ? res.json(s) : res.status(404).json({ error: 'No such ticket' }); });
+  api.post('/mt4/kill', mt4On, (req, res) => {
+    if (req.body?.on !== true) return res.status(400).json({ error: 'The kill switch is turned off in the server\'s terminal only (npm run mt4 -- kill off)' });
+    store.setSetting('mt4.kill', { on: true, at: new Date().toISOString(), by: who(req) }); res.json({ kill: true });
   });
   // the signal log: latest entries, the per-rule record, and the chain check
   api.get('/signals', (req, res) => res.json({ signals: store.listSignals(Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 100))), total: store.signalCount() }));
