@@ -4,6 +4,10 @@ Status: built and tested with mocks only. **Live execution is off. No order has 
 
 ## How it works
 
+The EA is one bridge for every order the Boiler Room approves, whatever the symbol: it reports your account and the
+specs of every symbol BackStage asks about, takes approved tickets for any of them, sends them and reports the answer.
+XOM was only the first acceptance check.
+
 ```
 Floor (a round with a Buy or a short)
   -> BackStage previews the exact order MT4 would send, from YOUR terminal's account and contract specs
@@ -65,9 +69,9 @@ On the server, in `/root/BoillerRoom`:
 ```bash
 npm run mt4 -- keys                       # prints MT4_BRIDGE=on, MT4_EA_TOKEN, MT4_TICKET_KEY once: add them to .env, then pm2 restart boiler-room
 npm run mt4 -- allow <your login> "<exact server name from the terminal>"
-npm run mt4 -- search XOM                 # the EA lists the terminal's symbols containing XOM on its next report
-npm run mt4 -- status                     # read the list, then:
-npm run mt4 -- map XOM <the Colmex symbol you checked>
+# symbols: any ticker the room trades. Previewing a ticker that is not mapped yet makes the EA list the terminal's
+# matching symbols on its next report; the preview shows them. Check the right one in MT4, then map it once:
+npm run mt4 -- map XOM <the Colmex symbol you checked>      # likewise for any other ticker (NVDA, AAPL, ...)
 npm run mt4 -- risk 0.5                   # % of equity to the stop, 0.1 to 1
 ```
 

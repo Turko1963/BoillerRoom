@@ -265,3 +265,20 @@ test('your XOM example (round b03eea80: Buy, entry 152.54, stop 146.83, target 1
   assert.deepEqual([env.store.mt4Tickets().length, (await mockEa(env).poll()).sent], [0, false], 'no ticket exists and no order was sent');
   env.close();
 });
+
+test('any ticker, not only XOM: an unmapped one is searched in the terminal automatically, and its candidates are shown until the owner maps it', async () => {
+  const env = await setup({ map: false });
+  const { id } = env.store.saveRound({ ...XOM, tk: 'NVDA', brief: 'Buy NVDA?', mode: 'trader', R: {}, debate: [] });
+  await env.hello();
+  const p1 = (await env.call('POST', '/mt4/preview', { roundId: id })).body;
+  assert.match(p1.blocked.join(), /No Colmex symbol is mapped for NVDA/);
+  const h = (await env.hello({ search: { NVDA: ['NVDA.US', 'NVDA_CFD'] } })).body;
+  assert.ok(h.search.includes('NVDA'), 'the EA is asked to search for it');
+  const p2 = (await env.call('POST', '/mt4/preview', { roundId: id })).body;
+  assert.match(p2.blocked.join(), /The terminal has: NVDA\.US, NVDA_CFD/);
+  env.store.setSetting('mt4.symbols', { NVDA: 'NVDA.US' });
+  await env.hello({}, {});
+  const s = env.store.setting('mt4.terminal'); s.specs = { 'NVDA.US': s.specs['XOM.US'] }; env.store.setSetting('mt4.terminal', s);
+  assert.equal((await env.call('POST', '/mt4/preview', { roundId: id })).body.order.symbol, 'NVDA.US');
+  env.close();
+});

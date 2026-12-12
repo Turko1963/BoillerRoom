@@ -128,6 +128,8 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
     terminal: () => store.setting('mt4.terminal') || null,
     /** The preview of a round's order (never executable). */
     preview(round) {
+      // any ticker the room trades: one not yet mapped is searched in the terminal on the EA's next report (the owner confirms the match)
+      if (round?.tk && !S.map()[round.tk] && /^[A-Z0-9]{1,12}$/.test(round.tk.replace(/\.TA$/, ''))) store.setSetting('mt4.search', [...new Set([...(store.setting('mt4.search') || []), round.tk.replace(/\.TA$/, '')])].slice(-20));
       const p = previewOrder({ round, terminal: store.setting('mt4.terminal'), symbolMap: S.map(), allowlist: S.allow(), riskPct: S.risk(), live: S.live(), kill: S.kill(), magic, now: now() });
       const id = randomBytes(8).toString('hex');
       store.mt4Preview({ id, roundId: round.id, at: new Date(now()).toISOString(), hash: p.hash || null, ok: p.ok, body: p });
