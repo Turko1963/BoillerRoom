@@ -70,7 +70,7 @@ The size is never cut, rounded or changed at send time. The stop is never remove
 On the server, in `/root/BoillerRoom`:
 
 ```bash
-npm run mt4 -- keys                       # prints MT4_BRIDGE=on, MT4_EA_TOKEN, MT4_TICKET_KEY once: add them to .env, then pm2 restart boiler-room
+npm run mt4 -- keys                       # writes new MT4_EA_TOKEN and MT4_TICKET_KEY into .env and prints them once for the EA's keys file; then pm2 restart boiler-room
 npm run mt4 -- allow <your login> "<exact server name from the terminal>"
 # symbols: any ticker the room trades. Previewing a ticker that is not mapped yet makes the EA list the terminal's
 # matching symbols on its next report; the preview shows them. Check the right one in MT4, then map it once:
@@ -92,7 +92,8 @@ Live execution stays off until you run, yourself, after Colmex confirms automate
 3. In MT4: **Tools > Options > Expert Advisors**: tick **Allow automated trading** only when you go live;
    tick **Allow WebRequest for listed URL** and add your BackStage address (for example `https://161-35-208-147.sslip.io`).
 4. Restart MT4 or right-click **Expert Advisors > Refresh** in the Navigator. Drag **BackStageBridge** onto any one chart.
-5. Inputs: `BackStageUrl` = `https://<your BackStage host>/api/mt4/ea`; `BackStageToken` and `TicketKey` from step 1;
+5. Inputs: `BackStageUrl` = `https://<your BackStage host>/api/mt4/ea`; `BackStageToken` and `TicketKey` **empty**: put the two printed lines (token, then key) in `keys.txt` in MT4's common files folder,
+   `...\MetaQuotes\Terminal\Common\Files\BackStage\keys.txt` (MT4 prints every input in the Experts log, so keys never go in the inputs);
    `AllowedLogin` and `AllowedServer` exactly as the terminal shows them; **`LiveTrading = false`**; `MagicNumber` 20261212.
    In **Common**, leave "Allow live trading" unticked while previewing.
 6. The **Experts** tab shows `BackStage: started in PREVIEW mode`. Within a few seconds `npm run mt4 -- status` shows your

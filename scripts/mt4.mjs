@@ -1,6 +1,6 @@
 // The MT4 bridge, from the server's terminal (in the app folder). Only the owner, at the server, turns live execution on.
 //   npm run mt4 -- status
-//   npm run mt4 -- keys                              new EA token and ticket key, shown ONCE: put them in .env and the EA's inputs
+//   npm run mt4 -- keys                              new EA token and ticket key: written to .env, shown ONCE for the EA's keys file
 //   npm run mt4 -- allow <login> <server>            the only account and server an order may go to (repeat to add)
 //   npm run mt4 -- disallow <login> <server>
 //   npm run mt4 -- map <TICKER> <MT4 symbol>         e.g. map XOM XOM.US, after checking the symbol in the terminal
@@ -12,7 +12,7 @@
 //   npm run mt4 -- kill on | kill off                the kill switch: no new submissions; existing orders untouched
 //   npm run mt4 -- tickets                           the latest tickets and their state
 import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, chmodSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { openStore } from '../server/store/db.js';
 import { createMt4Bridge, MT4 } from '../server/broker/mt4.js';
@@ -28,9 +28,12 @@ try {
       terminal: t && { login: t.login, server: t.server, company: t.company, currency: t.currency, seenAt: t.seenAt, connected: t.connected, tradeAllowed: t.tradeAllowed, expertEnabled: t.expertEnabled,
         terminalTradeAllowed: t.terminalTradeAllowed, liveInput: t.liveInput, eaVersion: t.eaVersion, specs: Object.keys(t.specs || {}), search: t.search } }, null, 2));
   } else if (cmd === 'keys') {
-    // shown once, never stored by this script and never logged by the app (it keeps only a hash of the token)
-    const tok = randomBytes(24).toString('hex'), key = randomBytes(32).toString('hex');
-    console.log(`Add to .env (and restart):\n  MT4_BRIDGE=on\n  MT4_EA_TOKEN=${tok}\n  MT4_TICKET_KEY=${key}\nPut the same two values in the EA's inputs (BackStageToken, TicketKey).\nThey are shown only now. Do not paste them in a chat or a ticket.`);
+    // new keys, written straight into .env (old ones replaced), shown once for the EA's keys file; the app keeps only a hash of the token
+    const tok = randomBytes(24).toString('hex'), key = randomBytes(32).toString('hex'), envPath = new URL('../.env', import.meta.url);
+    const lines = (existsSync(envPath) ? readFileSync(envPath, 'utf8') : '').split('\n').filter(l => !/^(MT4_EA_TOKEN|MT4_TICKET_KEY|MT4_BRIDGE)=/.test(l));
+    while (lines.length && lines.at(-1) === '') lines.pop();
+    writeFileSync(envPath, [...lines, 'MT4_BRIDGE=on', `MT4_EA_TOKEN=${tok}`, `MT4_TICKET_KEY=${key}`, ''].join('\n'), { mode: 0o600 }); chmodSync(envPath, 0o600);
+    console.log(`New keys written to .env. Now: pm2 restart boiler-room\n\nOn the MT4 computer, put exactly these two lines in Common\\Files\\BackStage\\keys.txt (replace the file's contents):\n\n${tok}\n${key}\n\nLeave BackStageToken and TicketKey empty in the EA's inputs. Shown only now: do not paste them in a chat, a ticket or a screenshot. Then type: clear`);
   } else if (cmd === 'allow' || cmd === 'disallow') {
     if (!/^\d{3,12}$/.test(a || '') || !b) throw new Error('usage: allow <login> <server> (the exact server name the terminal shows)');
     const L = (get('mt4.allowlist') || []).filter(x => !(x.login === a && x.server === b));

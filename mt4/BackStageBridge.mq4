@@ -14,17 +14,18 @@
 //|   5. journal (atomic file) -> server "submitting" -> OrderSend   |
 //|   6. report: filled (price, lots), placed, rejected or error     |
 //|                                                                  |
-//| Secrets (BackStageToken, TicketKey) are inputs: never in code,   |
+//| Secrets: the keys file (or inputs), never in code,               |
 //| never printed. Add the BackStage URL in Tools > Options > Expert |
 //| Advisors > "Allow WebRequest for listed URL".                    |
 //+------------------------------------------------------------------+
 #property copyright "BackStage"
-#property version   "1.03"
+#property version   "1.04"
 #property strict
 
 input string BackStageUrl    = "https://your-backstage-host/api/mt4/ea"; // the EA endpoint (https only)
-input string BackStageToken  = "";      // MT4_EA_TOKEN from the server (npm run mt4 -- keys)
-input string TicketKey       = "";      // MT4_TICKET_KEY: verifies every ticket's signature
+input string BackStageToken  = "";      // leave empty: read from the keys file (MT4 prints inputs in the Experts log)
+input string TicketKey       = "";      // leave empty: read from the keys file
+string g_token = "", g_key = "";      // the keys in use: the inputs, or Common\Files\BackStage\keys.txt (line 1 token, line 2 key)
 input long   AllowedLogin    = 0;       // the only account this EA may trade (must match AccountNumber())
 input string AllowedServer   = "";      // the exact server name (must match AccountServer())
 input bool   LiveTrading     = false;   // false = preview mode: reports the account and specs, never sends
@@ -40,7 +41,8 @@ datetime g_lastWarn = 0;
 string JsonEsc(string s) { StringReplace(s, "\\", "\\\\"); StringReplace(s, "\"", "\\\""); return s; }
 string Q(string s) { return "\"" + JsonEsc(s) + "\""; }
 string B(bool b) { return b ? "true" : "false"; }
-string D(double v, int d = 8) { return DoubleToString(v, d); }
+// a value MT4 could not compute (NaN, inf: a closed market) goes as null, never as text that breaks the JSON
+string D(double v, int d = 8) { return MathIsValidNumber(v) ? DoubleToString(v, d) : "null"; }
 
 // StringSubstr with a length of 0 returns the rest of the string in MQL4: this returns "" instead
 string Sub(string s, int start, int len) { return len > 0 ? StringSubstr(s, start, len) : ""; }
@@ -113,7 +115,7 @@ int Post(string path, string body, string &resp) {
    char data[], result[]; string rh;
    StringToCharArray(body, data, 0, WHOLE_ARRAY, CP_UTF8);
    int n = ArraySize(data); if(n > 0 && data[n - 1] == 0) ArrayResize(data, n - 1);
-   string headers = "Content-Type: application/json\r\nAuthorization: Bearer " + BackStageToken + "\r\n";
+   string headers = "Content-Type: application/json\r\nAuthorization: Bearer " + g_token + "\r\n";
    ResetLastError();
    int code = WebRequest("POST", BackStageUrl + path, headers, 10000, data, result, rh);
    if(code == -1) {
@@ -122,7 +124,11 @@ int Post(string path, string body, string &resp) {
       return -1;
    }
    resp = CharArrayToString(result, 0, WHOLE_ARRAY, CP_UTF8);
-   if((code == 401 || code == 403) && TimeCurrent() - g_lastWarn > 60) { g_lastWarn = TimeCurrent(); Print("BackStage: the server refused the EA (", code, "). Check BackStageToken: it must be the current MT4_EA_TOKEN."); }
+   if(code != 200 && TimeCurrent() - g_lastWarn > 60) {
+      g_lastWarn = TimeCurrent();
+      if(code == 401 || code == 403) Print("BackStage: the server refused the EA (", code, "). The token must be the current MT4_EA_TOKEN (keys file or input).");
+      else Print("BackStage: the server answered ", code, " on ", path, ": ", StringSubstr(resp, 0, 160));
+   }
    return code;
 }
 
@@ -222,7 +228,7 @@ bool Hello() {
       + ",\"currency\":" + Q(AccountCurrency()) + ",\"equity\":" + D(AccountEquity(), 2) + ",\"balance\":" + D(AccountBalance(), 2) + ",\"freeMargin\":" + D(AccountFreeMargin(), 2)
       + ",\"leverage\":" + IntegerToString(AccountLeverage()) + ",\"tradeAllowed\":" + B(AccountInfoInteger(ACCOUNT_TRADE_ALLOWED) != 0)
       + ",\"expertEnabled\":" + B(AccountInfoInteger(ACCOUNT_TRADE_EXPERT) != 0) + ",\"terminalTradeAllowed\":" + B(TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) != 0)
-      + ",\"connected\":" + B(IsConnected()) + ",\"liveInput\":" + B(LiveTrading) + ",\"eaVersion\":\"1.03\",\"specs\":{" + specs + "},\"search\":{" + search + "}}";
+      + ",\"connected\":" + B(IsConnected()) + ",\"liveInput\":" + B(LiveTrading) + ",\"eaVersion\":\"1.04\",\"specs\":{" + specs + "},\"search\":{" + search + "}}";
    string resp;
    if(Post("/hello", body, resp) != 200) return false;
    JsonStrings(resp, "wanted", g_wanted);
@@ -316,7 +322,7 @@ void Process(string t) {
    string id = JsonGet(t, "id"), login = JsonGet(t, "login"), server = JsonGet(t, "server"), sym = JsonGet(t, "symbol"), side = JsonGet(t, "side"), type = JsonGet(t, "type");
    string lotsS = JsonGet(t, "lots"), devS = JsonGet(t, "deviation"), slS = JsonGet(t, "sl"), tpS = JsonGet(t, "tp"), expS = JsonGet(t, "expires"), magicS = JsonGet(t, "magic"), sig = JsonGet(t, "signature");
    string canon = "v1|" + id + "|" + login + "|" + server + "|" + sym + "|" + side + "|" + type + "|" + lotsS + "|" + devS + "|" + slS + "|" + tpS + "|" + expS + "|" + magicS;
-   if(id == "" || StringLen(sig) != 64 || HmacSha256(TicketKey, canon) != sig) { if(id != "") Refuse(id, "the ticket's signature does not verify"); return; }
+   if(id == "" || StringLen(sig) != 64 || HmacSha256(g_key, canon) != sig) { if(id != "") Refuse(id, "the ticket's signature does not verify"); return; }
    if(login != IntegerToString(AccountNumber()) || login != IntegerToString(AllowedLogin)) { Refuse(id, "the account does not match the ticket or AllowedLogin"); return; }
    if(server != AccountServer() || server != AllowedServer) { Refuse(id, "the server does not match the ticket or AllowedServer"); return; }
    if(MathAbs((double)g_skew) > MaxClockSkewSec) { Refuse(id, "the terminal's clock is " + IntegerToString(g_skew) + " s off BackStage's"); return; }
@@ -366,11 +372,25 @@ void Process(string t) {
    Print("BackStage: ticket ", id, " ", ticket > 0 ? "sent, broker ticket " + IntegerToString(ticket) : "rejected, error " + IntegerToString(err));
 }
 
+// the keys from a file in the common files folder, so they never appear in the Experts log
+void ReadKeys() {
+   int h = FileOpen("BackStage\\keys.txt", FILE_READ | FILE_TXT | FILE_COMMON);
+   if(h == INVALID_HANDLE) return;
+   string a = FileReadString(h), b = FileIsEnding(h) ? "" : FileReadString(h); FileClose(h);
+   StringTrimLeft(a); StringTrimRight(a); StringTrimLeft(b); StringTrimRight(b);
+   if(StringFind(a, "=") >= 0) a = StringSubstr(a, StringFind(a, "=") + 1);
+   if(StringFind(b, "=") >= 0) b = StringSubstr(b, StringFind(b, "=") + 1);
+   if(g_token == "") g_token = a;
+   if(g_key == "") g_key = b;
+   Print("BackStage: keys read from the keys file");
+}
 //--- lifecycle ----------------------------------------------------------------------------------------------------------
 int OnInit() {
    if(HmacSha256("Jefe", "what do ya want for nothing?") != "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843") { Print("BackStage: HMAC self-test FAILED: not starting"); return INIT_FAILED; }
    if(StringFind(BackStageUrl, "https://") != 0) { Print("BackStage: BackStageUrl must start with https://"); return INIT_PARAMETERS_INCORRECT; }
-   if(StringLen(BackStageToken) < 16 || StringLen(TicketKey) < 16) { Print("BackStage: set BackStageToken and TicketKey (npm run mt4 -- keys on the server)"); return INIT_PARAMETERS_INCORRECT; }
+   g_token = BackStageToken; g_key = TicketKey;
+   if(g_token == "" || g_key == "") ReadKeys();
+   if(StringLen(g_token) < 16 || StringLen(g_key) < 16) { Print("BackStage: no keys. Put them in Common\\Files\\BackStage\\keys.txt (line 1 MT4_EA_TOKEN, line 2 MT4_TICKET_KEY), or in the inputs"); return INIT_PARAMETERS_INCORRECT; }
    g_instance = "mt4-" + IntegerToString(AccountNumber()) + "-" + IntegerToString(ChartID());
    g_dir = "BackStage\\" + IntegerToString(AccountNumber()) + "\\";
    Print("BackStage: started in ", LiveTrading ? "LIVE mode (sends only approved tickets)" : "PREVIEW mode (never sends)", ", account ", AccountNumber(), " on ", AccountServer());
