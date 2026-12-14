@@ -80,6 +80,12 @@ npm run mt4 -- map-colmex                 # Colmex names shares by company (Goog
 npm run mt4 -- risk 0.5                   # % of equity to the stop, 0.1 to 1
 ```
 
+Tel Aviv shares: the room analyses them in shekels, Colmex quotes them in agorot (LEUMI# 7415 = ₪74.15). The preview
+picks the unit whose price matches the broker's within 1% (shekels or agorot; neither = blocked) and sends the stop and
+target in that unit. For a share priced in another currency than the account, the loss per lot to the stop is taken two
+ways, by MT4's tick value and by the exchange rate (Yahoo, kept 10 minutes so a preview and its approval match); the
+larger one sizes the order. No rate = blocked. After the first Tel Aviv fill, compare MT4's profit per agora with the card.
+
 Live execution stays off until you run, yourself, after Colmex confirms automated trading on the account:
 `npm run mt4 -- live on "Colmex approved EA trading on <date>, <how>"`. `npm run mt4 -- live off` turns it off.
 

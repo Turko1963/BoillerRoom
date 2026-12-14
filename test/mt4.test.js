@@ -341,3 +341,42 @@ test('market execution: the EA reports how the stop went on, and the room sees i
     assert.equal(st.state, 'filled'); assert.equal(st.broker.protection, 'closed'); assert.match(st.broker.message, /closed/);
   } finally { env.close(); }
 });
+
+// Tel Aviv on Colmex: the analysis in shekels, the broker in agorot; the risk sized by the larger of MT4's tick value and the rate
+test('Tel Aviv: shekel levels sent in agorot, risk by the larger of tick value and exchange rate', () => {
+  const LEUMI = { tk: 'LUMI.TA', currency: 'ILS', call: 'Buy', conv: 70, p: 74, ticket: { Entry: '₪74.00' }, tradePlan: { side: 'buy', entry: 74, stop: 72, target: 78, R: 2 } };
+  const term = { login: LOGIN, server: SERVER, company: 'Colmex', currency: 'USD', equity: 1500, freeMargin: 1400, tradeAllowed: true, expertEnabled: true, terminalTradeAllowed: true, connected: true,
+    seenAt: new Date(1e6).toISOString(), specs: { 'LEUMI#': spec({ digits: 0, point: 1, tickSize: 1, tickValue: 0.01, bid: 7398, ask: 7400, stopLevel: 0, execMode: 'market', marginPerLot: 20, quoteTime: 1e6 }) } };
+  const go = o => previewOrder({ round: LEUMI, terminal: term, symbolMap: { 'LUMI.TA': 'LEUMI#' }, allowlist: [{ login: LOGIN, server: SERVER }], riskPct: 1, magic: 1, now: 1e6, ...o });
+  // no rate: blocked, never guessed
+  const none = go({});
+  assert.equal(none.ok, false);
+  assert.match(none.blocked.join(' '), /exchange rate/);
+  // rate 0.27 $ per ₪: 2 shekels to the stop = $0.54 a share by the rate, $2.00 by the tick value (200 agorot x 0.01): $2.00 sizes it
+  const p = go({ fx: { rate: 0.27, source: 'test' } });
+  assert.equal(p.ok, true, p.blocked.join(' '));
+  assert.equal(p.order.sl, '7200');
+  assert.equal(p.order.tp, '7800');
+  assert.equal(p.riskBasis.used, 'tick value');
+  assert.equal(p.order.lots, '7'); // $15 / $2.00
+  assert.match(p.priceNote, /agorot/);
+  // a tick value that understates the loss: the rate sizes it
+  const q = go({ fx: { rate: 0.27 }, terminal: { ...term, specs: { 'LEUMI#': { ...term.specs['LEUMI#'], tickValue: 0.0001 } } } });
+  assert.equal(q.riskBasis.used, 'exchange rate');
+  assert.equal(q.order.lots, '27'); // $15 / $0.54
+  // a broker price in shekels works too; a price that fits neither unit is blocked
+  const sh = go({ fx: { rate: 0.27 }, terminal: { ...term, specs: { 'LEUMI#': { ...term.specs['LEUMI#'], digits: 2, point: 0.01, tickSize: 0.01, tickValue: 0.0027, bid: 73.98, ask: 74.0 } } } });
+  assert.equal(sh.ok, true, sh.blocked.join(' '));
+  assert.equal(sh.order.sl, '72.00');
+  assert.equal(sh.priceNote, null);
+  const off = go({ fx: { rate: 0.27 }, terminal: { ...term, specs: { 'LEUMI#': { ...term.specs['LEUMI#'], bid: 1000, ask: 1002 } } } });
+  assert.equal(off.ok, false);
+  assert.match(off.blocked.join(' '), /shekels or in agorot/);
+});
+
+test('a US share in a US dollar account needs no rate', () => {
+  const p = previewOrder({ round: XOM, terminal: { login: LOGIN, server: SERVER, currency: 'USD', equity: 10000, freeMargin: 9000, tradeAllowed: true, expertEnabled: true, terminalTradeAllowed: true, connected: true,
+    seenAt: new Date(1e6).toISOString(), specs: { 'XOM.US': { ...spec(), quoteTime: 1e6 } } }, symbolMap: { XOM: 'XOM.US' }, allowlist: [{ login: LOGIN, server: SERVER }], magic: 1, now: 1e6 });
+  assert.equal(p.ok, true, p.blocked.join(' '));
+  assert.equal(p.riskBasis, null);
+});

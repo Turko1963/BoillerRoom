@@ -361,18 +361,28 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
   api.get('/mt4/status', (req, res) => res.json(mt4 ? { enabled: true, ...mt4.settings(), terminal: (t => t && { login: t.login, server: t.server, company: t.company, currency: t.currency, equity: t.equity, seenAt: t.seenAt, connected: t.connected,
     tradeAllowed: t.tradeAllowed, expertEnabled: t.expertEnabled, terminalTradeAllowed: t.terminalTradeAllowed, liveInput: t.liveInput, eaVersion: t.eaVersion })(mt4.terminal()), canTrade: ['trader', 'admin'].includes(req.who?.role ?? (openRoom ? 'admin' : 'viewer')) } : { enabled: false }));
   const mt4On = (req, res, next) => (mt4 ? next() : res.status(503).json({ error: 'The MT4 bridge is not set up on this server' }));
-  api.post('/mt4/preview', mt4On, (req, res) => {
+  // the exchange rate for a share priced in another currency than the MT4 account (Tel Aviv in shekels): kept 10 minutes, so a
+  // preview and its approval size the order on the same rate
+  const fxCache = new Map();
+  const mt4Fx = async r => {
+    const acc = mt4.terminal()?.currency, ccy = r.currency || (/\.TA$/.test(r.tk || '') ? 'ILS' : null);
+    if (!ccy || !acc || ccy === acc || typeof market.fx !== 'function') return null;
+    const k = ccy + acc, c = fxCache.get(k); if (c && Date.now() - c.at < 6e5) return c.fx;
+    const fx = await market.fx(ccy, acc).catch(() => null); if (fx?.rate > 0) fxCache.set(k, { at: Date.now(), fx }); return fx;
+  };
+  api.post('/mt4/preview', mt4On, async (req, res) => {
     const id = String(req.body?.roundId || ''); if (!ROUND_ID.test(id)) return res.status(400).json({ error: 'roundId is required' });
     const r = store.getRound(id); if (!r) return res.status(404).json({ error: 'Round not found' });
     if (!r.tradePlan) r.tradePlan = tradePlan(r);
-    res.json(mt4.preview(r));
+    res.json(mt4.preview(r, { fx: await mt4Fx(r) }));
   });
-  api.post('/mt4/approve', mt4On, trade, (req, res) => {
+  api.post('/mt4/approve', mt4On, trade, async (req, res) => {
     const b = req.body || {}, id = String(b.roundId || '');
     if (!ROUND_ID.test(id) || typeof b.previewId !== 'string' || !/^[0-9a-f]{16}$/.test(b.previewId) || typeof b.previewHash !== 'string' || !/^[0-9a-f]{64}$/.test(b.previewHash)) return res.status(400).json({ error: 'roundId, previewId and previewHash are required' });
     const r = store.getRound(id); if (!r) return res.status(404).json({ error: 'Round not found' });
     if (!r.tradePlan) r.tradePlan = tradePlan(r);
-    try { res.status(201).json(mt4.approve(r, { previewId: b.previewId, previewHash: b.previewHash, who: who(req) })); } catch (e) { res.status(e.status || 500).json({ error: e.message, ...(e.preview ? { preview: e.preview } : {}) }); }
+    const fx = await mt4Fx(r);
+    try { res.status(201).json(mt4.approve(r, { previewId: b.previewId, previewHash: b.previewHash, who: who(req), fx })); } catch (e) { res.status(e.status || 500).json({ error: e.message, ...(e.preview ? { preview: e.preview } : {}) }); }
   });
   api.get('/mt4/tickets/:id', mt4On, (req, res) => { const s = /^[0-9a-f]{12}$/.test(req.params.id) ? mt4.status(req.params.id) : null; s ? res.json(s) : res.status(404).json({ error: 'No such ticket' }); });
   api.post('/mt4/kill', mt4On, (req, res) => {

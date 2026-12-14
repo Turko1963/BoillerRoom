@@ -39,7 +39,7 @@ const fmt = (v, d) => v.toFixed(d);
  * terminal: the EA's last hello ({ login, server, company, currency, equity, freeMargin, tradeAllowed, expertEnabled,
  *   terminalTradeAllowed, connected, seenAt, specs: { [symbol]: spec } }); spec from MarketInfo/SymbolInfo in that terminal.
  */
-export function previewOrder({ round, terminal, symbolMap = {}, allowlist = [], riskPct = T('riskPct'), live = false, kill = false, magic, now = Date.now() }) {
+export function previewOrder({ round, terminal, symbolMap = {}, allowlist = [], riskPct = T('riskPct'), live = false, kill = false, magic, now = Date.now(), fx = null }) {
   const blocked = [], b = why => blocked.push(why), warnings = [], plan = round?.tradePlan, side = plan?.side;
   if (!round?.ticket || !(side === 'buy' || side === 'sell')) return { ok: false, blocked: ['This round has no ticket to send: it is not a buy or a short.'] };
   if (!terminal) return { ok: false, blocked: ['No MT4 terminal has reported to BackStage: start the EA in your terminal (preview mode).'] };
@@ -71,14 +71,23 @@ export function previewOrder({ round, terminal, symbolMap = {}, allowlist = [], 
   const twoStep = s.execMode === 'market';
   // prices: the plan's levels on the broker's tick grid, checked against the broker's own quote
   const px = side === 'buy' ? s.ask : s.bid, ref = side === 'buy' ? s.bid : s.ask, d = s.digits;
-  const grid = v => Math.round(v / s.tickSize) * s.tickSize, sl = grid(plan.stop), tp = grid(plan.target);
-  const gap = Math.abs(px / plan.entry - 1) * 100;
-  if (gap > T('maxPriceGapPct')) b(`The broker's price ${fmt(px, d)} is ${gap.toFixed(2)}% from the analysis price ${plan.entry}: the plan's stop and target may not fit this instrument. Run the round again.`);
+  // Tel Aviv: the analysis is in shekels, Colmex quotes in agorot (LEUMI# 7415 = ₪74.15). The unit is the one whose price
+  // matches the broker's within the gap limit; anything else is blocked, never guessed
+  const tase = round.currency === 'ILS' || /\.TA$/.test(round.tk || '');
+  const scale = (tase ? [1, 100] : [1]).find(k => Math.abs(px / (plan.entry * k) - 1) * 100 <= T('maxPriceGapPct')) ?? 1;
+  const grid = v => Math.round(v / s.tickSize) * s.tickSize, sl = grid(plan.stop * scale), tp = grid(plan.target * scale);
+  const gap = Math.abs(px / (plan.entry * scale) - 1) * 100;
+  if (gap > T('maxPriceGapPct')) b(`The broker's price ${fmt(px, d)} is ${gap.toFixed(2)}% from the analysis price ${plan.entry}${tase ? ' (in shekels or in agorot)' : ''}: the plan's stop and target may not fit this instrument. Run the round again.`);
   const dir = side === 'buy' ? 1 : -1, minDist = s.stopLevel * s.point;
   if (!(dir * (px - sl) > 0) || !(dir * (tp - px) > 0)) b(`The stop ${fmt(sl, d)} or target ${fmt(tp, d)} is on the wrong side of the broker's price ${fmt(px, d)}.`);
   if (Math.abs(ref - sl) < minDist || Math.abs(tp - ref) < minDist) b(`The stop or target is closer than the broker's minimum distance (${s.stopLevel} points).`);
   // size: the risk budget over the loss per lot to the stop, on the lot step (rounded down, shown); never above the maximum
-  const riskBudget = terminal.equity * riskPct / 100, lossPerLot = Math.abs(px - sl) / s.tickSize * s.tickValue;
+  // the loss per lot as MT4 reports it (tick value), and, for a share priced in another currency than the account, from the
+  // exchange rate too: the larger one sizes the order, so a doubtful tick value can only make it smaller
+  const ccy = round.currency || (tase ? 'ILS' : null), foreign = !!(ccy && terminal.currency && ccy !== terminal.currency);
+  const byTick = Math.abs(px - sl) / s.tickSize * s.tickValue, byFx = foreign && fx?.rate > 0 ? Math.abs(px - sl) / scale * s.contractSize * fx.rate : null;
+  if (foreign && byFx == null) b(`No ${ccy} to ${terminal.currency} exchange rate right now: the risk of a ${ccy} share cannot be checked. Try again in a minute.`);
+  const riskBudget = terminal.equity * riskPct / 100, lossPerLot = Math.max(byTick, byFx || 0);
   const exactLots = riskBudget / lossPerLot, lots = Math.floor(exactLots / s.lotStep + 1e-9) * s.lotStep, ld = dec(s.lotStep);
   if (lots < s.minLot) b(`The smallest order (${s.minLot} lot) risks ${(s.minLot * lossPerLot).toFixed(2)} ${terminal.currency}, over the ${riskBudget.toFixed(2)} ${terminal.currency} budget (${riskPct}% of equity). Not sent.`);
   if (lots > s.maxLot) b(`The size ${fmt(lots, ld)} lots is over the broker's maximum of ${s.maxLot}. Not sent (the size is never cut silently).`);
@@ -98,6 +107,9 @@ export function previewOrder({ round, terminal, symbolMap = {}, allowlist = [], 
     size: { lots: +order.lots, exactLots: +exactLots.toFixed(6), units: +(lots * s.contractSize).toFixed(6), note: lots === exactLots ? 'exact' : `rounded down from ${exactLots.toFixed(4)} to the lot step ${s.lotStep}` },
     risk: { budget: +riskBudget.toFixed(2), atStop: +(lots * lossPerLot).toFixed(2), currency: terminal.currency, pct: +(lots * lossPerLot / terminal.equity * 100).toFixed(3), note: 'To the stop; a gap or slippage can lose more.' },
     margin: +margin.toFixed(2), planLevels: { entry: plan.entry, stop: plan.stop, target: plan.target }, expiry: `${T('ticketTtlSec')} s after approval`,
+    priceNote: scale === 100 ? `Colmex quotes this share in agorot: the plan's ₪${plan.entry} entry, ₪${plan.stop} stop and ₪${plan.target} target are sent as ${fmt(plan.entry * 100, d)}, ${fmt(sl, d)} and ${fmt(tp, d)}.` : null,
+    riskBasis: foreign ? { byTick: +byTick.toFixed(4), byFx: byFx == null ? null : +byFx.toFixed(4), fx: fx?.rate ?? null, fxSource: fx?.source || null, used: byFx != null && byFx > byTick ? 'exchange rate' : 'tick value',
+      note: `Loss per lot to the stop: ${byTick.toFixed(2)} ${terminal.currency} by MT4's tick value, ${byFx == null ? 'n/a' : byFx.toFixed(2) + ' ' + terminal.currency} by the ${ccy} rate${fx?.rate ? ` (${fx.rate.toFixed(4)})` : ''}. The larger one sizes the order.` } : null,
     live, kill
   };
   return { ok: blocked.length === 0, ...view, blocked, warnings, hash: sha(JSON.stringify(order)) };
@@ -140,12 +152,12 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
     settings: () => ({ live: S.live(), liveSince: store.setting('mt4.live') || null, kill: S.kill(), allowlist: S.allow(), symbols: S.map(), riskPct: S.risk() }),
     terminal: () => store.setting('mt4.terminal') || null,
     /** The preview of a round's order (never executable). */
-    preview(round) {
+    preview(round, { fx = null } = {}) {
       // any ticker the room trades: one not yet mapped is searched in the terminal on the EA's next report (the owner confirms the match)
       if (round?.tk && !S.map()[round.tk] && /^[A-Z0-9]{1,12}$/.test(round.tk.replace(/\.TA$/, ''))) store.setSetting('mt4.search', [...new Set([...(store.setting('mt4.search') || []), round.tk.replace(/\.TA$/, '')])].slice(-20));
       const sym = round?.tk ? S.map()[round.tk] : null, w = wantNow(), fresh = sym && !(sym in w);
       if (sym) store.setSetting('mt4.want', { ...w, [sym]: w[sym] && !fresh ? w[sym] : now() });
-      const p = previewOrder({ round, terminal: store.setting('mt4.terminal'), symbolMap: S.map(), allowlist: S.allow(), riskPct: S.risk(), live: S.live(), kill: S.kill(), magic, now: now() });
+      const p = previewOrder({ round, terminal: store.setting('mt4.terminal'), symbolMap: S.map(), allowlist: S.allow(), riskPct: S.risk(), live: S.live(), kill: S.kill(), magic, now: now(), fx });
       const id = randomBytes(8).toString('hex');
       store.mt4Preview({ id, roundId: round.id, at: new Date(now()).toISOString(), hash: p.hash || null, ok: p.ok, body: p });
       // a symbol asked for just now is reported on the EA's next poll (about 5 s): the room previews again by itself
@@ -153,13 +165,13 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
       return { id, previewOnly: !S.live(), retry, ...p };
     },
     /** One person approves one previewed order: every check again, the same values or a refusal; then a signed ticket. */
-    approve(round, { previewId, previewHash, who }) {
+    approve(round, { previewId, previewHash, who, fx = null }) {
       const pv = store.mt4PreviewRow(previewId);
       if (!pv || pv.roundId !== round.id) throw Object.assign(new Error('Unknown preview for this round: preview again.'), { status: 404 });
       if (!S.live()) throw Object.assign(new Error('Live execution is off: previews only. The owner turns it on in the server\'s terminal after confirming the broker\'s approval.'), { status: 403 });
       if (S.kill()) throw Object.assign(new Error('The kill switch is on: no new orders.'), { status: 423 });
       if (!pv.ok || pv.hash !== previewHash) throw Object.assign(new Error('This preview cannot be approved: it was blocked, or the values you saw are not the ones previewed.'), { status: 409 });
-      const fresh = previewOrder({ round, terminal: store.setting('mt4.terminal'), symbolMap: S.map(), allowlist: S.allow(), riskPct: S.risk(), live: true, kill: false, magic, now: now() });
+      const fresh = previewOrder({ round, terminal: store.setting('mt4.terminal'), symbolMap: S.map(), allowlist: S.allow(), riskPct: S.risk(), live: true, kill: false, magic, now: now(), fx });
       if (!fresh.ok) throw Object.assign(new Error(`Not approved: ${fresh.blocked.join(' ')}`), { status: 409 });
       if (fresh.hash !== pv.hash) throw Object.assign(new Error('The order changed since the preview (size, levels, symbol or account): review the new preview and approve that one.'), { status: 409, preview: fresh });
       const id = randomBytes(6).toString('hex'), expires = Math.floor(now() / 1000) + T('ticketTtlSec');
