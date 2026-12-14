@@ -6,7 +6,9 @@ import * as liveMarket from './market/live.js';
 import { evaluate } from './engine/scoreboard.js';
 import { gradeSignals, clockScan, ruleStats, demotedRules } from './engine/signals.js';
 import { paperStep, paperSummary } from './engine/paper.js';
-import { scan } from './engine/scanner.js';
+import { scan, settingsOf } from './engine/scanner.js';
+import { openScan } from './engine/scanplus.js';
+import { gradeReviews } from './engine/scanreview.js';
 import { listUniverses, universeFor } from './universes/index.js';
 import { existsSync } from 'node:fs';
 
@@ -70,6 +72,16 @@ if (market.name === 'live' && market.scanSources && process.env.SIGNAL_SCANS !==
     // then the paper account: fills, exits and snapshots for every completed session not yet processed (paper only)
     .then(() => paperStep({ store, market })).then(r => { if (r?.dates) console.log(`[paper] ${r.dates} session(s): ${r.fills.length} fill(s), ${r.exits.length} exit(s), ${r.skips.length} skip(s)\n${paperSummary(store, 'day').text}`); })
     .catch(e => console.warn('[paper]', e.message));
+  // the scan after each open (US and Tel Aviv, from each exchange's own session): the Colmex list, with the account applied;
+  // the ideas worth a look go to the room's alerts. Every 5 minutes; it runs once a market a day. SCAN_ALERTS=off stops it.
+  if (process.env.SCAN_ALERTS !== 'off') {
+    const cx = universeFor('colmex');
+    const opens = () => market.fx('ILS', 'USD').catch(() => null).then(fx => openScan({ store, market, scan, universe: cx, settings: settingsOf(), ilsUsd: fx?.rate ?? null, demoted: demotedRules(ruleStats(store.gradedSignals())) }))
+      .then(r => r.length && console.log('[open scan]', r.map(x => `${x.market}: ${x.names} names, ${x.alerts} alert(s)`).join(', '))).catch(e => console.warn('[open scan]', e.message));
+    if (cx) setInterval(opens, 5 * 60e3).unref();
+  }
+  // the AI reviews' picks, graded like the signals
+  setInterval(() => gradeReviews({ store, market }).then(r => r.graded && console.log(`[reviews] graded ${r.graded} pick(s)`)).catch(e => console.warn('[reviews]', e.message)), 30 * 60e3).unref();
   setTimeout(() => { gradeS(); tick(); }, 2 * 60e3).unref();
   setInterval(gradeS, 30 * 60e3).unref();
   setInterval(tick, 4 * 3600e3).unref();

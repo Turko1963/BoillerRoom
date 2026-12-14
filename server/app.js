@@ -26,6 +26,8 @@ import { paperReport, paperSummary } from './engine/paper.js';
 import { PAPER_RULES } from './engine/paper-rules.js';
 import { universeFor, listUniverses, DEFAULT_UNIVERSE } from './universes/index.js';
 import * as claudeAi from './ai/claude.js';
+import { enrich, alertsFrom, accountArgs } from './engine/scanplus.js';
+import { estimate as reviewEstimate, reviewScan, logReview, reviewStats, REVIEW, REVIEW_MODEL } from './engine/scanreview.js';
 import * as geminiAi from './ai/gemini.js';
 
 const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -75,7 +77,7 @@ function passwordGate(password) {
  * code: the members' six digit code (ACCESS_CODE). openRoom: tests only, skips the session check.
  * password: optional HTTP Basic Auth in front of everything (ACCESS_PASSWORD), the older lock.
  */
-export function createApp({ store, market, password = process.env.ACCESS_PASSWORD, code, openRoom = false, watch = null, crowdSources = null, broker = null, translator = undefined, mt4 = null }) {
+export function createApp({ store, market, password = process.env.ACCESS_PASSWORD, code, openRoom = false, watch = null, crowdSources = null, broker = null, translator = undefined, mt4 = null, reviewAsk = null }) {
   // Hebrew: the model that translates a round's text (Claude, else Gemini); tests pass a fake, null means none
   const tr = translator !== undefined ? translator : claudeAi.ready() ? claudeAi.ask : geminiAi.ready() ? geminiAi.ask : null;
   const toLang = (obj, lang) => (lang === 'he' ? translateRound(obj, { lang, ask: tr, cache: store.translations, log: m => console.warn(m) }) : obj);
@@ -299,8 +301,25 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
 
   // execution profiles (configuration only, nothing connected): the list, and one decision evaluated under one profile.
   // The evaluation is computed on demand and never written into the round or the prediction log.
+  // roles: a trader or an admin can change things; openRoom (tests only) acts as an admin
+  const trade = openRoom ? (req, res, next) => { req.who ??= { role: 'admin', member: { name: 'test' } }; next(); } : auth.requireRole('trader', 'admin');
+  const admin = openRoom ? trade : auth.requireRole('admin');
+  const who = req => req.who?.member?.name || req.who?.role || 'member';
   /* ---------- the scanner: a cheap stage with no AI; a debate only on the top N, by a person's click, within a budget ---------- */
-  const scanCache = new Map(), today = () => new Date().toISOString().slice(0, 10);
+  const scanCache = new Map(), lastScan = new Map(), today = () => new Date().toISOString().slice(0, 10);
+  // dollars per shekel (Yahoo ILSUSD=X), kept 10 minutes: the scanner's liquidity and the Colmex fit of Tel Aviv shares
+  let ilsCache = null;
+  const ilsUsdNow = async () => { if (ilsCache && Date.now() - ilsCache.at < 6e5) return ilsCache.fx; if (typeof market.fx !== 'function') return null;
+    const fx = await market.fx('ILS', 'USD').catch(() => null); if (fx?.rate > 0) ilsCache = { at: Date.now(), fx }; return fx; };
+  // the account that would trade the idea: the Colmex MT4 terminal's equity and specs, the mapped symbols, the commission;
+  // re-applied on every answer (the terminal and the clock move), plus the cost estimate of an AI review of this scan
+  const forAccount = (out, ilsUsd) => {
+    const o = { ...out, candidates: out.candidates.map(k => ({ ...k })) };
+    enrich(o, { ...accountArgs(store), ilsUsd });
+    o.alerts = alertsFrom(o);
+    o.review = { ...reviewEstimate(o), ready: !!(reviewAsk || claudeAi.ready()), perDay: REVIEW.perDay, left: Math.max(0, REVIEW.perDay - store.scanReviewsSince(today())) };
+    return o;
+  };
   const budget = () => { const s = settingsOf(), used = store.scanDebatesSince(today()); return { aiPerDay: s.aiPerDay, usedToday: used, left: Math.max(0, s.aiPerDay - used), topN: s.topN, note: 'An AI debate is a paid model call, so it runs only when you click, on the top names, up to this many a day. Rules debates are free and not counted.' }; };
   api.get('/scan', wrap(async (req, res) => {
     const sources = market.scanSources;
@@ -316,8 +335,9 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
       if (!symbols.length || symbols.length > settingsOf().maxSymbols || symbols.some(s => !SYMBOL.test(s))) return res.status(400).json({ error: `symbols must be 1 to ${settingsOf().maxSymbols} tickers, comma separated` });
     }
     const typed = req.query.symbols != null, watch = store.watchlist().map(w => w.symbol), key = [pid, typed ? 'typed' : universe?.id || 'custom', symbols.join(','), watch.join(',')].join('/'), hit = scanCache.get(key);
-    if (hit && Date.now() - hit.at < 5 * 60e3) return res.json({ ...hit.out, budget: budget(), cached: true });
-    const out = await scan({ symbols, sources, profile, watch, settings: settingsOf(), universe: typed ? null : universe, demoted: demotedRules(ruleStats(store.gradedSignals())) });
+    const ilsUsd = (await ilsUsdNow())?.rate ?? null;
+    if (hit && Date.now() - hit.at < 5 * 60e3) { lastScan.set(hit.out.universe?.id || 'custom', hit); return res.json({ ...forAccount(hit.out, ilsUsd), budget: budget(), cached: true }); }
+    const out = await scan({ symbols, sources, profile, watch, settings: { ...settingsOf(), ilsUsd }, universe: typed ? null : universe, demoted: demotedRules(ruleStats(store.gradedSignals())) });
     // every scan feeds the signal log (completed sessions only, once per name, rule and session)
     out.log = logScan(store, out);
     // the risk engine: each allowed idea against the hard rules on the paper account, with its risk in the account's currency
@@ -334,13 +354,27 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
     } else out.risk = { account: null, why: 'No paper account is set on the server: ideas have no size or risk in currency. Set one with npm run engine -- account <equity> <currency>.' };
     for (const k of out.candidates) delete k._rets;
     if (pa) out.paper = { series: PR.series, equity: PR.equity, deposited: PR.deposited, returns: PR.returns, open: PR.open.length, asOf: PR.asOf, today: paperSummary(store, 'day').text, week: paperSummary(store, 'week').text };
-    scanCache.set(key, { at: Date.now(), out });
-    res.json({ ...out, budget: budget() });
+    scanCache.set(key, { at: Date.now(), out }); lastScan.set(out.universe?.id || 'custom', { at: Date.now(), out });
+    res.json({ ...forAccount(out, ilsUsd), budget: budget() });
   }));
-  // roles: a trader or an admin can change things; openRoom (tests only) acts as an admin
-  const trade = openRoom ? (req, res, next) => { req.who ??= { role: 'admin', member: { name: 'test' } }; next(); } : auth.requireRole('trader', 'admin');
-  const admin = openRoom ? trade : auth.requireRole('admin');
-  const who = req => req.who?.member?.name || req.who?.role || 'member';
+  // the AI review of the last scan of a list: a paid call, only on a person's click, with the estimate shown first and a daily cap
+  api.post('/scan/review', trade, wrap(async (req, res) => {
+    const uid = String(req.body?.universe || ''); if (!/^[a-z0-9-]{1,40}$/.test(uid)) return res.status(400).json({ error: 'universe is required' });
+    const ask = reviewAsk || (claudeAi.ready() ? claudeAi.ask : null);
+    if (!ask) return res.status(503).json({ error: 'Claude is not set up on this server (ANTHROPIC_API_KEY): no AI review.' });
+    const last = lastScan.get(uid);
+    if (!last || Date.now() - last.at > 15 * 60e3) return res.status(409).json({ error: 'Scan the list again first: the review reads a scan at most 15 minutes old.' });
+    const left = REVIEW.perDay - store.scanReviewsSince(today());
+    if (left <= 0) return res.status(429).json({ error: `Today's ${REVIEW.perDay} AI reviews are used up.` });
+    const out = forAccount(last.out, (await ilsUsdNow())?.rate ?? null);
+    let review; try { review = await reviewScan(out, { ask, model: REVIEW_MODEL }); } catch (e) { return res.status(502).json({ error: claudeAi.describe ? claudeAi.describe(e) : e.message }); }
+    const id = logReview(store, review, out, { who: who(req) });
+    res.json({ id, ...review, left: left - 1, record: reviewStats(store.scanReviewPicks()) });
+  }));
+  api.get('/scan/reviews', (req, res) => res.json({ record: reviewStats(store.scanReviewPicks()), model: REVIEW_MODEL, perDay: REVIEW.perDay, usedToday: store.scanReviewsSince(today()) }));
+  // ideas worth a look now, from the scans the clock runs after each open (server/index.js): the room polls this
+  api.get('/scan/alerts', (req, res) => { const since = Number(req.query.since) || 0, a = store.setting('scan.alerts') || { items: [] };
+    res.json({ at: a.at || null, items: (a.items || []).filter(x => x.at > since) }); });
   // the engine's paper account: read by anyone in the room, set by a trader or an admin, within the hard bounds
   api.get('/engine/account', (req, res) => res.json({ account: store.setting('engine.account'), limits: RISK_LIMITS, exits: EXITS }));
   api.put('/engine/account', trade, (req, res) => {

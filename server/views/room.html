@@ -1080,29 +1080,61 @@ let UNIV=null,UNIVS=null;
 /* option text is not translated by the page layer (it skips selects): translated here */
 const univOpts=()=>{const T=s=>window.I18N?I18N.t(s):s;return (UNIVS||[]).map(u=>`<option value="${esc(u.id)}"${u.id===UNIV?' selected':''}>${esc(T(u.name))}${u.status==='unverified'?esc(T(' (list unverified)')):''}</option>`).join('')};
 async function fillUniv(){if(UNIV==null)UNIV=LS('br-univ','');if(!UNIVS){try{const r=await API.req('/scan/universes');UNIVS=r.universes;if(!UNIVS.some(u=>u.id===UNIV))UNIV=r.default}catch(e){UNIVS=[]}}const s=$('#scanu');if(s){s.innerHTML=univOpts();s.hidden=!UNIVS.length}}
+/* the Colmex account on the scan: the risk budget, which names the bridge can send, the fit, the costs and the open check */
+let REV=null,ALERT_SINCE=Date.now();
+const fmU=v=>v==null?'n/a':'$'+(+v).toLocaleString('en-US',{maximumFractionDigits:2});
+function acctHtml(S){const A=S.account;if(!A)return'';const T=I18N.t;
+  return `<div class="vleg"><b>${esc(T('Colmex account'))}</b> ${A.equity==null?esc(T('not reported yet: start the EA')):`${fmU(A.equity)} · ${A.riskPct}% ${esc(T('a trade'))} = ${fmU(A.budget)}`} · ${esc(T('Tradable at Colmex'))}: ${A.tradable}/${S.candidates.length}${A.ilsUsd?` · ₪1 = $${(+A.ilsUsd).toFixed(4)}`:''}</div>
+  ${(S.alerts||[]).length?`<p class="why"><b>${esc(T('Ready now'))}:</b> ${S.alerts.map(a=>`${esc(a.symbol)} (${esc(a.colmex)}, ${a.side==='short'?'short':'long'}, ${a.units} ${esc(T('shares'))})`).join(', ')}</p>`:''}`}
+function candHtml(c){const T=I18N.t,o=c.openCheck,f=c.fit;let h='';
+  if(f&&f.status!=='n/a')h+=`<small><b>${esc(T(f.status==='fits'?'Fits the account':f.status==='too wide'?'Stop too wide for the account':'Fit unknown'))}</b> · ${esc(f.why)}</small>`;
+  if(c.costs)h+=`<small>${esc(T('Colmex costs'))}: ${esc(c.costs.text)}</small>`;
+  if(o&&!['no setup','n/a'].includes(o.state))h+=`<small><b>${esc(T('After the open'))}: ${esc(T(o.state))}</b> · ${esc(o.why)}</small>`;
+  const r=REV&&Date.now()-REV.at<15*60e3&&REV.byK[c.symbol];if(r)h+=`<small><b>AI: ${esc(T(r.verdict))}</b> · ${esc(r.why)}${r.trap&&r.trap!=='none'?` · ${esc(T('trap'))}: ${esc(r.trap)}`:''}</small>`;
+  return h}
+const revTag=k=>{const r=REV&&Date.now()-REV.at<15*60e3&&REV.byK[k];return r?`<i>AI: ${esc(I18N.t(r.verdict))}</i>`:''};
+function revHtml(S){const R=S.review,T=I18N.t;if(!R)return'';
+  if(REV&&REV.universe===(S.universe&&S.universe.id)&&Date.now()-REV.at<15*60e3)return `<div class="bk"><h4>${esc(T('AI review'))}<span>${esc(REV.model)} · $${REV.usd}</span></h4><p class="why">${esc(REV.summary)}</p>
+    ${REV.picks.filter(p=>p.verdict==='debate').map(p=>`<div class="sb-row"><b>${esc(p.symbol)}</b><span>${esc(p.why)}</span></div>`).join('')||`<div class="vleg">${esc(T('No name for a debate today.'))}</div>`}
+    ${REV.record?`<div class="vleg">${esc(T('Its record'))}: ${esc(REV.record.verdict)}</div>`:''}</div>`;
+  if(!R.ready)return `<div class="vleg">${esc(T('AI review: Claude is not set up on the server.'))}</div>`;
+  return `<div><button class="scanb" id="revb"${R.left?'':' disabled'}>${esc(T('AI review with Sonnet 5.5'))} (${esc(T('about'))} $${R.usd}, ${R.names} ${esc(T('names'))})</button></div><div class="vleg">${esc(R.note)} ${esc(T('Reviews left today'))}: ${R.left}/${R.perDay}</div>`}
+async function runReview(b){if(!SCAN)return;const R=SCAN.review;
+  if(!confirm(`${I18N.t('Run a paid AI review?')} ${R.model}, ${I18N.t('about')} $${R.usd}.`))return;
+  b.disabled=true;b.textContent=I18N.t('Reviewing');
+  try{const r=await API.req('/scan/review',{universe:SCAN.universe.id});REV={...r,at:Date.now(),universe:SCAN.universe.id,byK:Object.fromEntries(r.picks.map(p=>[p.symbol,p]))};SCAN.review.left=r.left;renderScanView()}
+  catch(e){toast(e.message);b.disabled=false;b.textContent=I18N.t('AI review with Sonnet 5.5')}}
+/* ideas found by the scan after each open: a toast, a sound and a notification (this page must be open, on the phone too) */
+async function pollAlerts(){try{const r=await API.req('/scan/alerts?since='+ALERT_SINCE);if(r.items&&r.items.length){ALERT_SINCE=Math.max(...r.items.map(x=>x.at));
+  const m=r.items.map(a=>`${a.symbol} (${a.colmex})`).join(', ');toast(I18N.t('Ready now')+': '+m);sfx('tick');
+  if('Notification' in window&&Notification.permission==='granted')try{new Notification('BackStage: '+I18N.t('Ready now'),{body:r.items.map(a=>`${a.symbol} ${a.side==='short'?'short':'long'}: ${a.why}`).join('\n'),tag:'bs-scan'})}catch(e){}}}catch(e){}}
+setInterval(pollAlerts,60e3);
 async function renderScan(){const w=$('#wire');w.innerHTML='<div class="empty"><b>Scanning the list</b>Prices, liquidity, earnings dates and headlines. No AI.</div>';
   try{SCAN=await API.req('/scan?profile='+encodeURIComponent(PROF)+(UNIV&&UNIV!=='custom'?'&universe='+encodeURIComponent(UNIV):''))}catch(e){w.innerHTML=`<div class="empty"><b>Scanner unavailable</b>${esc(e.message)}<br><button class="scanb" id="scanb">Try again</button><select class="scanb" id="scanu" aria-label="Which list to scan"></select></div>`;fillUniv();return}
-  if(running)return;const S=SCAN,B=S.budget,ai=BRAIN!=='rules',t=v=>v?new Date(v).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):'';
+  if(running)return;renderScanView()}
+function renderScanView(){const w=$('#wire'),S=SCAN,B=S.budget,ai=BRAIN!=='rules',t=v=>v?new Date(v).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):'';
   const U=S.universe,MK=Object.entries(S.markets||{});
   w.innerHTML=`<div class="scanv"><h3>Scanner: ${S.candidates.length} of ${U.n} names</h3><div><button class="scanb" id="scanb">Scan again</button><select class="scanb" id="scanu" aria-label="Which list to scan"></select></div>
   <div class="vleg">${esc(U.name||'')}${U.status==='unverified'?' (list unverified)':''}${U.asOf?' · as of '+esc(U.asOf):''}${U.benchmark?' · benchmark '+esc(U.benchmark):''}. ${esc(U.source||'')}</div>
   ${MK.length?`<div class="vleg">${MK.map(([m,s])=>`<span>${esc(m)}: ${esc(s.state)}</span>`).join(' · ')}</div>`:''}
   ${Object.entries(S.regimes||{}).map(([m,g])=>`<div class="vleg"><b>${esc(m)} market: ${esc(g.label)}</b> · ${esc(g.why||'')}</div>`).join('')}
   ${S.verdict?`<p class="why"><b>${esc(S.verdict.text)}</b></p>`:''}${S.risk?`<div class="vleg">${S.risk.account?`Paper account ${fmA(S.risk.account.equity,S.risk.account.currency)}: ${S.risk.limits.riskPerTradePct}% a trade, at most ${S.risk.limits.maxOpenRiskPct}% open risk, ${S.risk.limits.maxSectorPct}% a sector, leverage ${S.risk.limits.maxLeverage}x. ${S.risk.pass} idea${S.risk.pass===1?'':'s'} pass the risk rules.${S.risk.paused?' '+esc(S.risk.paused.why):''}`:esc(S.risk.why)}</div>`:''}${S.paper?`<div class="vleg">Paper account ${fmA(S.paper.equity,'USD')} (deposited ${fmA(S.paper.deposited,'USD')}), ${S.paper.open} open · since the start ${[['current','with costs'],['slippageOnly','slippage only'],['zeroCosts','no costs']].map(([k,w])=>`${S.paper.returns[k]==null?'n/a':(S.paper.returns[k]>0?'+':'')+S.paper.returns[k]+'%'} ${w}`).join(', ')} · SPY ${S.paper.returns.spy==null?'n/a':S.paper.returns.spy+'%'} · TA-35 ${S.paper.returns.ta35==null?'n/a':S.paper.returns.ta35+'%'}</div>
-  <details><summary class="vleg">Today and this week</summary>${[S.paper.today,S.paper.week].map(x=>`<p class="vleg">${esc(x).replace(/\n/g,'<br>')}</p>`).join('')}</details>`:''}${S.log?`<div class="vleg">Signal log: ${S.log.logged} new, ${S.log.total} in all. Logged after each market's close, once a session, and graded 10 sessions later against the benchmark.</div>`:''}<div class="vleg">${esc(S.note)}</div>
+  <details><summary class="vleg">Today and this week</summary>${[S.paper.today,S.paper.week].map(x=>`<p class="vleg">${esc(x).replace(/\n/g,'<br>')}</p>`).join('')}</details>`:''}${S.log?`<div class="vleg">Signal log: ${S.log.logged} new, ${S.log.total} in all. Logged after each market's close, once a session, and graded 10 sessions later against the benchmark.</div>`:''}<div class="vleg">${esc(S.note)}</div>${acctHtml(S)}${revHtml(S)}
   <div class="vleg">AI debates from the scanner today: ${B.usedToday} of ${B.aiPerDay}, top ${B.topN} names only. ${esc(B.note)}</div>
-  ${S.candidates.map(c=>`<div class="sc"><b>${c.rank}. ${esc(c.symbol)}</b> ${esc(c.name)}<i>${c.basis==='measured'?'Measured':'Unverified'}</i>${c.watched?'<i>Watch list</i>':''}
+  ${S.candidates.map(c=>`<div class="sc"><b>${c.rank}. ${esc(c.symbol)}</b> ${esc(c.name)}<i>${c.basis==='measured'?'Measured':'Unverified'}</i>${c.watched?'<i>Watch list</i>':''}${c.broker?`<i>${c.broker.tradable?'Colmex '+esc(c.broker.symbol):esc(I18N.t('Not at Colmex'))}</i>`:''}${revTag(c.symbol)}
     ${(c.setups||[]).map(x=>`<small><b>${esc(x.rule)}</b><i>${x.allowed?'Allowed':'Blocked'}</i> ${esc(x.why)}${x.allowed?'':` <span>(${esc(x.blockedBy)})</span>`}</small>`).join('')}
     ${c.risk?`<small><b>${c.risk.status==='pass'?`Risk ${fmA(c.risk.risk.account,c.risk.risk.currency)} (${c.risk.risk.pctOfEquity}%) · ${c.risk.size.units} ${c.kind==='crypto'?'units':'shares'} · stop ${esc(usd(c.risk.plan.stop,c.symbol))} · target ${esc(usd(c.risk.plan.target,c.symbol))}`:'Blocked by the risk rules'}</b>${c.risk.reasons.map(r=>`<span> · ${esc(r)}</span>`).join('')}</small>`:''}
     <p>${esc(c.hypothesis)}</p>${c.catalysts.map(k=>`<small>${esc(k.what)}: ${esc(k.source)}, ${esc(k.kind==='earnings'?k.when:t(k.when))}</small>`).join('')}
-    <small>Today ${c.measured.dayPct}% (${c.measured.moveVsUsual}× a usual day); about $${c.measured.tradedPerDay>=1e9?(c.measured.tradedPerDay/1e9).toFixed(1)+'bn':Math.max(1,Math.round(c.measured.tradedPerDay/1e6))+'m'} traded a day</small>${c.data?`<small>Price as of ${esc(t(c.data.price.asOf))} · ${esc(c.data.price.source)} · market ${esc(c.data.session.state)}${c.data.flags.map(f=>`<span> · ${esc(f)}</span>`).join('')}</small>`:''}<small>Cost: ${esc(c.cost.text)}</small><small>Not verified: ${c.unverified.map(u=>`<span>${esc(u)}</span>`).join('; ')}</small>
-    ${c.debate?`<button class="scanb" data-scan="${esc(c.symbol)}"${ai&&!B.left?' disabled':''}>Debate with ${esc(brainOf(BRAIN).label)}</button>`:''}<button class="scanb" data-watch="${esc(c.symbol)}">${c.watched?'Remove from watch list':'Watch'}</button></div>`).join('')}
+    <small>Today ${c.measured.dayPct}% (${c.measured.moveVsUsual}× a usual day); about $${c.measured.tradedPerDay>=1e9?(c.measured.tradedPerDay/1e9).toFixed(1)+'bn':Math.max(1,Math.round(c.measured.tradedPerDay/1e6))+'m'} traded a day</small>${c.data?`<small>Price as of ${esc(t(c.data.price.asOf))} · ${esc(c.data.price.source)} · market ${esc(c.data.session.state)}${c.data.flags.map(f=>`<span> · ${esc(f)}</span>`).join('')}</small>`:''}<small>Cost: ${esc(c.cost.text)}</small>${candHtml(c)}<small>Not verified: ${c.unverified.map(u=>`<span>${esc(u)}</span>`).join('; ')}</small>
+    ${c.debate?`<button class="scanb" data-scan="${esc(c.symbol)}"${ai&&!B.left?' disabled':''}>Debate with ${esc(brainOf(BRAIN).label)}</button>`:''}${c.broker&&c.broker.tradable&&(c.setups||[]).some(x=>x.allowed)?`<button class="scanb" data-go="${esc(c.symbol)}">${esc(I18N.t('Rules debate, then the MT4 card'))}</button>`:''}<button class="scanb" data-watch="${esc(c.symbol)}">${c.watched?'Remove from watch list':'Watch'}</button></div>`).join('')}
   ${S.excluded.length?`<details><summary class="vleg">Left out: ${S.excluded.length}</summary>${S.excluded.map(e=>`<div class="sb-row"><b>${esc(e.symbol)}</b><span>${esc(e.why)}</span></div>`).join('')}</details>`:''}
   <div class="vleg">Prices as of ${t(S.asOf)}. Nothing here is traded or recommended.</div></div>`;fillUniv()}
 addEventListener('i18n:change',()=>fillUniv());
 $('#wire').addEventListener('change',e=>{if(e.target.id==='scanu'){UNIV=e.target.value;LSset('br-univ',UNIV)}});
 $('#wire').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b||running)return;
-  if(b.id==='scanb')return renderScan();if(b.id==='scanu')return;
+  if(b.id==='scanb'){if('Notification' in window&&Notification.permission==='default')try{Notification.requestPermission()}catch(e){}return renderScan()}if(b.id==='scanu')return;
+  if(b.id==='revb')return runReview(b);
+  if(b.dataset.go){const k=b.dataset.go;if(BRAIN!=='rules')setBrain('rules',true);$('#q').value=mode==='investor'?`Is ${k} worth owning for the long term?`:`Is ${k} a trade right now?`;ORIGIN='scan';try{await run($('#q').value)}finally{ORIGIN=null}return}
   if(b.dataset.watch){const k=b.dataset.watch,on=SCAN&&SCAN.candidates.find(c=>c.symbol===k)?.watched;try{await API.req('/watchlist'+(on?'/'+encodeURIComponent(k):''),on?null:{symbol:k},on?'DELETE':undefined);toast(on?'Removed from the watch list':'Added to the watch list');renderScan()}catch(x){toast(x.message)}return}
   if(b.dataset.scan){const q=mode==='investor'?`Is ${b.dataset.scan} worth owning for the long term?`:`Is ${b.dataset.scan} a trade right now?`;$('#q').value=q;ORIGIN='scan';try{await run(q)}finally{ORIGIN=null}}});
 async function run(brief){

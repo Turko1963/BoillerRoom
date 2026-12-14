@@ -1,6 +1,7 @@
 // Scan universes and the time and source of every data point (step 1 of the opportunity engine). Fake sources, no network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { universeFor, listUniverses, check, DEFAULT_UNIVERSE } from '../server/universes/index.js';
 import { scan, sessionState, UNIVERSE } from '../server/engine/scanner.js';
 import { createApp } from '../server/app.js';
@@ -22,7 +23,11 @@ const sources = (over = {}) => ({
 
 test('universe files: each says what it holds, where it came from and whether it is verified', () => {
   const ids = listUniverses().map(u => u.id).sort();
-  assert.deepEqual(ids, ['core', 'ta-large', 'ta35', 'us-large']);
+  assert.deepEqual(ids, ['colmex', 'core', 'ta-large', 'ta35', 'us-large']);
+  // the Colmex list: exactly the shares mapped to Colmex symbols, so every idea from it can become an MT4 order
+  const cx = universeFor('colmex'), cm = JSON.parse(readFileSync(new URL('../server/broker/colmex-symbols.json', import.meta.url), 'utf8'));
+  assert.deepEqual([...cx.symbols].sort(), [...Object.keys(cm.us), ...Object.keys(cm.tase)].sort());
+  assert.equal(cx.market, 'MIXED');
   assert.ok(listUniverses().every(u => u.source && u.status && u.n > 0 && !('symbols' in u)), 'the picker gets no symbol lists');
   const ta = universeFor('ta35');
   // verified against TASE's TA-35 composition of 2026-12-01 (supplied by the owner): 35 names, each with its security number
@@ -87,7 +92,7 @@ test('API: the scan takes a universe; an unknown one is refused; the picker list
     assert.equal((await get('/scan?universe=sp9000')).status, 400);
     assert.equal((await get('/scan?symbols=AAA,BBB')).body.universe.id, 'custom', 'a typed list is labelled as such');
     const l = await get('/scan/universes');
-    assert.deepEqual([l.body.default, l.body.universes.length], ['core', 4]);
+    assert.deepEqual([l.body.default, l.body.universes.length], ['core', 5]);
   } finally { srv.close(); store.close(); }
 });
 

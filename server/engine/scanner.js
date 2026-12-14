@@ -65,7 +65,9 @@ export async function screen(symbol, sources, { profile = null, now = Date.now()
   // what the price did, against the name's own volatility (measured)
   const rets = c.slice(-21).map((k, i, a) => (i ? k.c / a[i - 1].c - 1 : null)).slice(1), vol = Math.sqrt(mean(rets.map(v => v * v))) * 100;
   const day = (px.price / c.at(-2).c - 1) * 100, week = c.length > 5 ? (px.price / c.at(-6).c - 1) * 100 : null, z = vol > 0 ? day / vol : 0;
-  const last = c.slice(-20), traded = crypto ? mean(last.map(k => k.qv || k.v * k.c)) : mean(last.map(k => (k.v || 0) * k.c)) / (px.currency === 'ILS' ? FX_ILS : 1);
+  // shekels to dollars at the live rate when the caller passes one (settings.ilsUsd, dollars per shekel), else a fixed 3.5
+  const ilsUsd = settings.ilsUsd > 0 ? settings.ilsUsd : 1 / FX_ILS;
+  const last = c.slice(-20), traded = crypto ? mean(last.map(k => k.qv || k.v * k.c)) : mean(last.map(k => (k.v || 0) * k.c)) * (px.currency === 'ILS' ? ilsUsd : 1);
   // catalysts, each with its source and time
   const [sum, heads] = await Promise.all([crypto || !sources.summary ? null : Promise.resolve(sources.summary(symbol)).catch(() => null), sources.news ? Promise.resolve(sources.news(symbol)).catch(() => []) : []]);
   const clean = cleanExternal(heads || [], 'news'), catalysts = [];
@@ -99,7 +101,7 @@ export async function screen(symbol, sources, { profile = null, now = Date.now()
   return { candidate: {
     setups, market: marketOf({ kind: px.kind, symbol }), levels: F ? { atr: r2(F.atr), atrPct: r2(F.atrPct) } : null, sector: sum?.sector || null, _rets,
     symbol, name: px.name || symbol, nameHe: TASE_NAMES[symbol]?.he || null, kind: px.kind, currency: px.currency || 'USD', price: px.price, asOf: iso(px.asOf), watched, data,
-    measured: { dayPct: r2(day), weekPct: week == null ? null : r2(week), dailyVolPct: r2(vol), moveVsUsual: r2(z), tradedPerDay: Math.round(traded), tradedUnit: crypto ? 'USDT' : 'USD (shekels converted at 3.5)' },
+    measured: { dayPct: r2(day), weekPct: week == null ? null : r2(week), dailyVolPct: r2(vol), moveVsUsual: r2(z), tradedPerDay: Math.round(traded), tradedUnit: crypto ? 'USDT' : px.currency === 'ILS' ? `USD (shekels converted at ${r2(1 / ilsUsd)}${settings.ilsUsd > 0 ? ', live rate' : ', fixed rate'})` : 'USD' },
     catalysts, basis, hypothesis, attention, cost: scanCost(profile),
     unverified: ['direction: not decided until a debate', ...(profile && profile.id !== 'nobroker' && scanCost(profile).status === 'unknown' ? ['costs under the selected broker'] : []), ...(catalysts.length ? [] : ['the cause of the move'])],
     dropped: clean.alerts

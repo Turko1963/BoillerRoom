@@ -14,9 +14,9 @@ const getClient = () => (client ??= new Anthropic({ timeout: 120e3, maxRetries: 
  * One structured call. Returns the parsed JSON object.
  * effort: 'low' for the desks (quick reads), 'medium' for the debate and the memo.
  */
-export async function ask({ system, prompt, schema, effort = 'low', maxTokens = 16000 }) {
+export async function ask({ system, prompt, schema, effort = 'low', maxTokens = 16000, model: m = model() }) {
   const res = await getClient().beta.messages.create({
-    model: model(),
+    model: m,
     max_tokens: maxTokens,
     system,
     messages: [{ role: 'user', content: prompt }],

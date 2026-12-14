@@ -107,6 +107,14 @@ Keep that contract. If you change the shape of the round, update the frontend in
   with `MT4_EA_TOKEN` and `MT4_TICKET_KEY`; live execution only via the server's terminal (`npm run mt4 -- live on`). Never
   send an order, turn live on, or deploy this without the owner. `test/mt4.test.js` (mock terminal and EA).
 
+- Scanner for the Colmex account: `server/engine/scanplus.js` (pure: `enrich()` adds per candidate the Colmex symbol, `fit` of
+  the smallest order at the bridge's risk with a 2 ATR stop, `costs` from the terminal's spread plus `mt4.commission`, and
+  `openCheck` after the open; `alertsFrom()`; `openScan()` run by the clock 10 to 45 min after each exchange's own open,
+  alerts in the setting `scan.alerts`, polled by the room). Universe `colmex` = `server/broker/colmex-symbols.json`.
+  AI review: `server/engine/scanreview.js` (one Sonnet 5.5 call over the candidates, only on a click with the estimate shown,
+  `REVIEW.perDay` cap; tables `scan_reviews`, `scan_review_picks`, `scan_review_outcomes` append-only, graded like signals).
+  `createApp({ reviewAsk })` takes a fake model in tests. `test/scanplus.test.js`.
+
 ## Running in a Claude Code cloud session
 
 Outbound HTTPS goes through a proxy there, and Node's fetch only uses it with `NODE_USE_ENV_PROXY=1`:

@@ -78,6 +78,7 @@ npm run mt4 -- map XOM <the Colmex symbol you checked>      # likewise for any o
 npm run mt4 -- map-colmex                 # Colmex names shares by company (Google#, Exxon#, LEUMI#): maps the 50 US and 58 Tel Aviv
                                           # shares listed in server/broker/colmex-symbols.json (read from the terminal 2026-12-12); keeps existing maps
 npm run mt4 -- risk 0.5                   # % of equity to the stop, 0.1 to 1
+npm run mt4 -- commission 0.1 "<source>"  # Colmex's commission a side, for the scanner's cost line (it adds the live spread)
 ```
 
 Tel Aviv shares: the room analyses them in shekels, Colmex quotes them in agorot (LEUMI# 7415 = ₪74.15). The preview

@@ -229,6 +229,27 @@ export function openStore(path) {
       brain       TEXT NOT NULL,
       created_at  TEXT NOT NULL
     );
+    -- the AI reviews of a scan (server/engine/scanreview.js): one row per review and one per pick, written once; each pick is
+    -- graded 10 sessions later against its market's benchmark, so the reviewer earns a record like the brains
+    CREATE TABLE IF NOT EXISTS scan_reviews (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      created_at  TEXT NOT NULL, universe TEXT, model TEXT NOT NULL, summary TEXT, names INTEGER, usage TEXT, usd REAL, who TEXT
+    );
+    CREATE TRIGGER IF NOT EXISTS scan_reviews_no_update BEFORE UPDATE ON scan_reviews BEGIN SELECT RAISE(ABORT, 'scan reviews are written once'); END;
+    CREATE TRIGGER IF NOT EXISTS scan_reviews_no_delete BEFORE DELETE ON scan_reviews BEGIN SELECT RAISE(ABORT, 'scan reviews are written once'); END;
+    CREATE TABLE IF NOT EXISTS scan_review_picks (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      review_id   INTEGER NOT NULL, symbol TEXT NOT NULL, verdict TEXT NOT NULL, side TEXT NOT NULL, why TEXT, trap TEXT,
+      price REAL, currency TEXT, market TEXT, benchmark TEXT, candle_date TEXT NOT NULL, horizon INTEGER NOT NULL
+    );
+    CREATE TRIGGER IF NOT EXISTS scan_review_picks_no_update BEFORE UPDATE ON scan_review_picks BEGIN SELECT RAISE(ABORT, 'scan review picks are written once'); END;
+    CREATE TRIGGER IF NOT EXISTS scan_review_picks_no_delete BEFORE DELETE ON scan_review_picks BEGIN SELECT RAISE(ABORT, 'scan review picks are written once'); END;
+    CREATE TABLE IF NOT EXISTS scan_review_outcomes (
+      pick_id     INTEGER PRIMARY KEY,
+      graded_at   TEXT NOT NULL, status TEXT NOT NULL, exit_date TEXT, ret REAL, bench_ret REAL, excess REAL
+    );
+    CREATE TRIGGER IF NOT EXISTS scan_review_outcomes_no_update BEFORE UPDATE ON scan_review_outcomes BEGIN SELECT RAISE(ABORT, 'scan review outcomes are written once'); END;
+    CREATE TRIGGER IF NOT EXISTS scan_review_outcomes_no_delete BEFORE DELETE ON scan_review_outcomes BEGIN SELECT RAISE(ABORT, 'scan review outcomes are written once'); END;
     -- every attempt at the members' code
     CREATE TABLE IF NOT EXISTS auth_attempts (
       ts          INTEGER NOT NULL,
@@ -361,6 +382,14 @@ export function openStore(path) {
     watch: (symbol, note = null) => db.prepare('INSERT OR REPLACE INTO watchlist (symbol, added_at, note) VALUES (?, ?, ?)').run(symbol, new Date().toISOString(), note),
     unwatch: symbol => db.prepare('DELETE FROM watchlist WHERE symbol = ?').run(symbol).changes > 0,
     logScanDebate: (roundId, symbol, brain) => db.prepare('INSERT OR IGNORE INTO scan_debates (round_id, symbol, brain, created_at) VALUES (?, ?, ?, ?)').run(roundId, symbol, brain, new Date().toISOString()),
+    saveScanReview: (r, picks) => { const id = db.prepare('INSERT INTO scan_reviews (created_at, universe, model, summary, names, usage, usd, who) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(r.at, r.universe ?? null, r.model, r.summary ?? null, r.names ?? null, r.usage ? JSON.stringify(r.usage) : null, r.usd ?? null, r.who ?? null).lastInsertRowid;
+      const ins = db.prepare('INSERT INTO scan_review_picks (review_id, symbol, verdict, side, why, trap, price, currency, market, benchmark, candle_date, horizon) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+      for (const p of picks) ins.run(id, p.symbol, p.verdict, p.side, p.why ?? null, p.trap ?? null, p.price ?? null, p.currency ?? null, p.market ?? null, p.benchmark ?? null, p.candleDate, p.horizon);
+      return Number(id); },
+    scanReviewsSince: since => db.prepare('SELECT COUNT(*) AS n FROM scan_reviews WHERE created_at >= ?').get(since).n,
+    scanReviewPicks: () => db.prepare('SELECT p.id, p.review_id AS reviewId, p.symbol, p.verdict, p.side, p.price, p.benchmark, p.candle_date AS candleDate, p.horizon, r.model, o.status, o.ret, o.bench_ret AS benchRet, o.excess FROM scan_review_picks p JOIN scan_reviews r ON r.id = p.review_id LEFT JOIN scan_review_outcomes o ON o.pick_id = p.id ORDER BY p.id').all(),
+    saveScanReviewOutcome: o => db.prepare('INSERT OR IGNORE INTO scan_review_outcomes (pick_id, graded_at, status, exit_date, ret, bench_ret, excess) VALUES (?, ?, ?, ?, ?, ?, ?)').run(o.pickId, o.gradedAt, o.status, o.exitDate ?? null, o.ret ?? null, o.benchRet ?? null, o.excess ?? null),
     scanDebatesSince: since => db.prepare("SELECT COUNT(*) AS n FROM scan_debates WHERE brain != 'rules' AND created_at >= ?").get(since).n,
     roundForKey: key => db.prepare('SELECT round_id FROM round_keys WHERE key = ?').get(key)?.round_id || null,
     keyRound: (key, roundId) => db.prepare('INSERT OR IGNORE INTO round_keys (key, round_id, created_at) VALUES (?, ?, ?)').run(key, roundId, Date.now()),

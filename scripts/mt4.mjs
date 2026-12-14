@@ -7,6 +7,7 @@
 //   npm run mt4 -- map-colmex                        map every Colmex US and Tel Aviv share the owner listed (keeps existing mappings)
 //   npm run mt4 -- search <TICKER>                   ask the EA to list the terminal's symbols that contain TICKER
 //   npm run mt4 -- risk <pct>                        risk per order, % of equity (0.1 to 1)
+//   npm run mt4 -- commission <pct a side> "<source>"   Colmex's commission, for the scanner's cost line (off to clear)
 //   npm run mt4 -- live on "<how the broker approved it>"   live execution ON (asks you to type the account number)
 //   npm run mt4 -- live off
 //   npm run mt4 -- kill on | kill off                the kill switch: no new submissions; existing orders untouched
@@ -53,6 +54,11 @@ try {
   } else if (cmd === 'risk') {
     const v = Number(a); if (!(v >= MT4.riskPct.min && v <= MT4.riskPct.max)) throw new Error(`risk must be between ${MT4.riskPct.min} and ${MT4.riskPct.max}`);
     set('mt4.riskPct', v); console.log(`Risk per order: ${v}% of equity.`);
+  } else if (cmd === 'commission') {
+    if (a === 'off') { set('mt4.commission', null); console.log('Commission cleared: the scanner shows the spread only.'); }
+    else { const v = Number(a), src = [b, ...rest].filter(Boolean).join(' ');
+      if (!(v >= 0 && v <= 2) || src.length < 5) throw new Error('usage: commission <% of value a side, 0 to 2> "<where the number comes from>" | commission off');
+      set('mt4.commission', { pctPerSide: v, source: src, at: new Date().toISOString() }); console.log(`Commission ${v}% a side (${src}): the scanner adds it to the spread.`); }
   } else if (cmd === 'kill') {
     if (a !== 'on' && a !== 'off') throw new Error('usage: kill on | kill off');
     set('mt4.kill', { on: a === 'on', at: new Date().toISOString(), by: 'owner (terminal)' }); console.log(`Kill switch ${a.toUpperCase()}. Existing orders and positions are not touched.`);
@@ -71,5 +77,5 @@ try {
   } else if (cmd === 'tickets') {
     const bridge = createMt4Bridge({ store, secrets: { eaToken: 'x', ticketKey: 'x' }, log: () => {} });
     for (const id of store.mt4Tickets(20)) { const s = bridge.status(id); console.log(`${id} ${s.state.padEnd(12)} ${s.order.side} ${s.order.lots} ${s.order.symbol} approved ${s.approvedAt} by ${s.approvedBy}${s.broker ? ` broker #${s.broker.ticket ?? '?'} ${s.broker.price ?? ''} ${s.broker.error ? 'error ' + s.broker.error : ''}` : ''}`); }
-  } else console.log('usage: status | keys | allow | disallow | map | map-colmex | search | risk | live on|off | kill on|off | tickets');
+  } else console.log('usage: status | keys | allow | disallow | map | map-colmex | search | risk | commission | live on|off | kill on|off | tickets');
 } catch (e) { console.error(e.message); process.exitCode = 1; } finally { store.close(); }
