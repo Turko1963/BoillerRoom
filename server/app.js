@@ -359,15 +359,18 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
   }));
   // the AI review of the last scan of a list: a paid call, only on a person's click, with the estimate shown first and a daily cap
   api.post('/scan/review', trade, wrap(async (req, res) => {
-    const uid = String(req.body?.universe || ''); if (!/^[a-z0-9-]{1,40}$/.test(uid)) return res.status(400).json({ error: 'universe is required' });
+    // every refusal is logged (status and reason only, never a key), so a click that "did nothing" can be traced
+    const no = (s, error) => { console.warn(`[scan review] ${s}: ${error}`); return res.status(s).json({ error }); };
+    const uid = String(req.body?.universe || ''); if (!/^[a-z0-9-]{1,40}$/.test(uid)) return no(400, 'universe is required');
     const ask = reviewAsk || (claudeAi.ready() ? claudeAi.ask : null);
-    if (!ask) return res.status(503).json({ error: 'Claude is not set up on this server (ANTHROPIC_API_KEY): no AI review.' });
+    if (!ask) return no(503, 'Claude is not set up on this server (ANTHROPIC_API_KEY): no AI review.');
     const last = lastScan.get(uid);
-    if (!last || Date.now() - last.at > 15 * 60e3) return res.status(409).json({ error: 'Scan the list again first: the review reads a scan at most 15 minutes old.' });
+    if (!last || Date.now() - last.at > 15 * 60e3) return no(409, 'Scan the list again first: the review reads a scan at most 15 minutes old.');
     const left = REVIEW.perDay - store.scanReviewsSince(today());
-    if (left <= 0) return res.status(429).json({ error: `Today's ${REVIEW.perDay} AI reviews are used up.` });
+    if (left <= 0) return no(429, `Today's ${REVIEW.perDay} AI reviews are used up.`);
     const out = forAccount(last.out, (await ilsUsdNow())?.rate ?? null);
-    let review; try { review = await reviewScan(out, { ask, model: REVIEW_MODEL }); } catch (e) { return res.status(502).json({ error: claudeAi.describe ? claudeAi.describe(e) : e.message }); }
+    let review; try { review = await reviewScan(out, { ask, model: REVIEW_MODEL }); } catch (e) { return no(502, claudeAi.describe ? claudeAi.describe(e) : e.message); }
+    console.warn(`[scan review] ok: ${uid}, ${review.picks?.length ?? 0} picks, $${review.usd ?? '?'}`);
     const id = logReview(store, review, out, { who: who(req) });
     res.json({ id, ...review, left: left - 1, record: reviewStats(store.scanReviewPicks()) });
   }));
