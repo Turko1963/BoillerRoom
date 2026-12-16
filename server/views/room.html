@@ -1144,7 +1144,8 @@ $('#wire').addEventListener('click',async e=>{const b=e.target.closest('button')
   if(b.id==='autob'){const on=b.dataset.on==='1';let account;
     if(on){account=prompt(I18N.t('Automatic orders on the real Colmex account: 0.5% risk, at most 3 a day and 10 open, a 2% daily stop. Type the MT4 account number to turn it on.'));if(!account)return}
     else if(!confirm(I18N.t('Turn automatic trading off? Open positions are not touched.')))return;
-    try{const r=await API.req('/mt4/auto',{on,account});SCAN.auto={...r};toast(I18N.t(on?'Auto-trading is on':'Auto-trading is off'));renderScanView()}catch(x){toast(x.message)}return}
+    try{const r=await API.req('/mt4/auto',{on,account:String(account||'').replace(/\D/g,'')});SCAN.auto={...r};toast(I18N.t(on?'Auto-trading is on':'Auto-trading is off'));renderScanView()}
+    catch(x){toast(x.message);let n=$('#autoerr');if(!n){n=document.createElement('div');n.id='autoerr';n.className='vleg';n.style.color='var(--neg,#f87171)';b.parentNode.after(n)}n.textContent=x.message}return}
   if(b.dataset.go){const k=b.dataset.go;if(BRAIN!=='rules')setBrain('rules',true);$('#q').value=mode==='investor'?`Is ${k} worth owning for the long term?`:`Is ${k} a trade right now?`;ORIGIN='scan';try{await run($('#q').value)}finally{ORIGIN=null}return}
   if(b.dataset.watch){const k=b.dataset.watch,on=SCAN&&SCAN.candidates.find(c=>c.symbol===k)?.watched;try{await API.req('/watchlist'+(on?'/'+encodeURIComponent(k):''),on?null:{symbol:k},on?'DELETE':undefined);toast(on?'Removed from the watch list':'Added to the watch list');renderScan()}catch(x){toast(x.message)}return}
   if(b.dataset.scan){const q=mode==='investor'?`Is ${b.dataset.scan} worth owning for the long term?`:`Is ${b.dataset.scan} a trade right now?`;$('#q').value=q;ORIGIN='scan';try{await run(q)}finally{ORIGIN=null}}});
