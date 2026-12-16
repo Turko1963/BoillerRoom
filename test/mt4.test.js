@@ -395,3 +395,16 @@ test('auto: a lower risk sizes smaller, never a higher one; EA 1.05 open orders 
     }
   } finally { env.close(); }
 });
+
+test('auto switch from the room: on needs the account number, off needs nothing, bad bodies refused', async () => {
+  const env = await setup({ live: true });
+  try {
+    assert.equal((await env.call('POST', '/mt4/auto', { on: 'yes' })).status, 400);
+    assert.equal((await env.call('POST', '/mt4/auto', { on: true })).status, 400, 'no account number');
+    assert.equal((await env.call('POST', '/mt4/auto', { on: true, account: '999' })).status, 400, 'wrong account number');
+    const on = await env.call('POST', '/mt4/auto', { on: true, account: LOGIN });
+    assert.equal(on.status, 200); assert.equal(on.body.on, true); assert.match(env.store.setting('auto').by, /room/);
+    const off = await env.call('POST', '/mt4/auto', { on: false });
+    assert.equal(off.status, 200); assert.equal(off.body.on, false);
+  } finally { env.close(); }
+});

@@ -1088,7 +1088,7 @@ function acctHtml(S){const A=S.account;if(!A)return'';const T=I18N.t;
   ${(S.alerts||[]).length?`<p class="why"><b>${esc(T('Ready now'))}:</b> ${S.alerts.map(a=>`${esc(a.symbol)} (${esc(a.colmex)}, ${a.side==='short'?'short':'long'}, ${a.units} ${esc(T('shares'))})`).join(', ')}</p>`:''}${autoHtml(S.auto)}`}
 /* the auto-trader (server side, after each open) and the hourly watchdog: shown here, changed only in the server's terminal */
 function autoHtml(U){if(!U)return'';const T=I18N.t,L=U.limits,W=U.watchdog,last=(U.log||[]).slice(-4).reverse();
-  return `<div class="vleg"><b>${esc(T('Auto-trading'))}: ${esc(T(U.on?'on':'off'))}</b> · ${esc(T('today'))} ${U.today.trades.length}/${L.maxNewPerDay} · ${esc(T('open in MT4'))} ${U.open==null?'?':U.open}/${L.maxOpen} · ${esc(T('risk'))} ${L.riskPct}% · AI $${(+U.ai.spent).toFixed(2)}/$${U.ai.cap}${U.on&&!U.gate.ok?` · <span style="color:var(--neg,#f87171)">${esc(U.gate.why.join(' '))}</span>`:''}</div>
+  return `<div class="vleg"><button class="scanb" id="autob" data-on="${U.on?0:1}">${esc(T(U.on?'Turn auto-trading off':'Turn auto-trading on'))}</button></div><div class="vleg"><b>${esc(T('Auto-trading'))}: ${esc(T(U.on?'on':'off'))}</b> · ${esc(T('today'))} ${U.today.trades.length}/${L.maxNewPerDay} · ${esc(T('open in MT4'))} ${U.open==null?'?':U.open}/${L.maxOpen} · ${esc(T('risk'))} ${L.riskPct}% · AI $${(+U.ai.spent).toFixed(2)}/$${U.ai.cap}${U.on&&!U.gate.ok?` · <span style="color:var(--neg,#f87171)">${esc(U.gate.why.join(' '))}</span>`:''}</div>
   ${last.map(e=>`<small class="vleg">${esc(new Date(e.at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}))} ${esc(e.market)} ${esc(e.symbol||'')}: ${esc(e.what)}</small>`).join('<br>')}
   ${W?`<div class="vleg"${W.ok?'':' style="color:var(--neg,#f87171)"'}><b>${esc(T('Watchdog'))}</b> ${esc(new Date(W.at).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}))}: ${W.ok?esc(T('all good')):esc(W.problems.join(' · '))}</div>`:''}`}
 function candHtml(c){const T=I18N.t,o=c.openCheck,f=c.fit;let h='';
@@ -1141,6 +1141,10 @@ $('#wire').addEventListener('change',e=>{if(e.target.id==='scanu'){UNIV=e.target
 $('#wire').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b||running)return;
   if(b.id==='scanb'){if('Notification' in window&&Notification.permission==='default')try{Notification.requestPermission()}catch(e){}return renderScan()}if(b.id==='scanu')return;
   if(b.id==='revb')return runReview(b);
+  if(b.id==='autob'){const on=b.dataset.on==='1';let account;
+    if(on){account=prompt(I18N.t('Automatic orders on the real Colmex account: 0.5% risk, at most 3 a day and 10 open, a 2% daily stop. Type the MT4 account number to turn it on.'));if(!account)return}
+    else if(!confirm(I18N.t('Turn automatic trading off? Open positions are not touched.')))return;
+    try{const r=await API.req('/mt4/auto',{on,account});SCAN.auto={...r};toast(I18N.t(on?'Auto-trading is on':'Auto-trading is off'));renderScanView()}catch(x){toast(x.message)}return}
   if(b.dataset.go){const k=b.dataset.go;if(BRAIN!=='rules')setBrain('rules',true);$('#q').value=mode==='investor'?`Is ${k} worth owning for the long term?`:`Is ${k} a trade right now?`;ORIGIN='scan';try{await run($('#q').value)}finally{ORIGIN=null}return}
   if(b.dataset.watch){const k=b.dataset.watch,on=SCAN&&SCAN.candidates.find(c=>c.symbol===k)?.watched;try{await API.req('/watchlist'+(on?'/'+encodeURIComponent(k):''),on?null:{symbol:k},on?'DELETE':undefined);toast(on?'Removed from the watch list':'Added to the watch list');renderScan()}catch(x){toast(x.message)}return}
   if(b.dataset.scan){const q=mode==='investor'?`Is ${b.dataset.scan} worth owning for the long term?`:`Is ${b.dataset.scan} a trade right now?`;$('#q').value=q;ORIGIN='scan';try{await run(q)}finally{ORIGIN=null}}});

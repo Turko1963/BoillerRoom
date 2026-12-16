@@ -442,6 +442,21 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
   app.locals.autoRun = scanned => autoRun(scanned, { store, mt4, ask: askNow(), fxFor: r => mt4Fx(r),
     runRound: brief => runRound({ brief, mode: 'trader', brain: 'rules', member: 'auto' }) });
   api.get('/mt4/auto', mt4On, (req, res) => res.json({ ...autoStatus(store, mt4), watchdog: watchdogNow() }));
+  // the switch from the room: on only by an admin (the owner, signed in with their own code) who types the account number;
+  // off by any trader. The limits stay in code. The kill switch and live execution still apply.
+  api.post('/mt4/auto', mt4On, trade, (req, res) => {
+    const on = req.body?.on;
+    if (typeof on !== 'boolean') return res.status(400).json({ error: 'on must be true or false' });
+    if (on) {
+      const role = req.who?.role ?? (openRoom ? 'admin' : null);
+      if (role !== 'admin') return res.status(403).json({ error: 'Only the owner (admin) turns automatic trading on' });
+      const acct = String(req.body?.account || ''), allow = mt4.settings().allowlist || [];
+      if (!allow.some(a => String(a.login) === acct)) return res.status(400).json({ error: 'Type the MT4 account number to confirm' });
+    }
+    store.setSetting('auto', { on, at: new Date().toISOString(), by: `${who(req)} (room)`, ...(on ? { decision: 'turned on in the room after typing the account number', account: String(req.body.account) } : {}) });
+    console.warn(`[auto] turned ${on ? 'ON' : 'off'} in the room by ${who(req)}`);
+    res.json({ ...autoStatus(store, mt4), watchdog: watchdogNow() });
+  });
   api.get('/mt4/tickets/:id', mt4On, (req, res) => { const s = /^[0-9a-f]{12}$/.test(req.params.id) ? mt4.status(req.params.id) : null; s ? res.json(s) : res.status(404).json({ error: 'No such ticket' }); });
   api.post('/mt4/kill', mt4On, (req, res) => {
     if (req.body?.on !== true) return res.status(400).json({ error: 'The kill switch is turned off in the server\'s terminal only (npm run mt4 -- kill off)' });
