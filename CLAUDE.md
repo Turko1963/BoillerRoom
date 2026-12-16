@@ -121,7 +121,8 @@ Keep that contract. If you change the shape of the round, update the frontend in
   (`runRound` in app.js), the bridge's preview and approve with `who: 'auto'` and the lower `riskPct` (never higher than the owner's).
   Off unless `npm run mt4 -- auto on "<decision>"` or the room's switch (`POST /api/mt4/auto`: on by an admin who types the account number, off by any trader). `GET /api/mt4/auto`. Watchdog: `server/engine/watchdog.js` (pure) and
   `scripts/watchdog.mjs` (hourly cron: restarts a stopped process, never a running tunnel; backs up the DB to `data/backups`;
-  writes `data/watchdog.json`, shown in the room). `test/autotrade.test.js`.
+  writes `data/watchdog.json`, shown in the room). The 3-month trial: `trialReport()` (setting `auto.trial`; tables `mt4_equity`, `mt4_closed`,
+  append-only; EA 1.06 reports closed trades), `GET /api/mt4/trial`. `test/autotrade.test.js`.
 
 ## Running in a Claude Code cloud session
 

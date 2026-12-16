@@ -189,8 +189,11 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
       const a = Buffer.from(sha(m[1])), b = Buffer.from(tokHash); return a.length === b.length && timingSafeEqual(a, b);
     },
     hello(body) {
-      const t = { ...body, seenAt: new Date(now()).toISOString() };
+      const t = { ...body, seenAt: new Date(now()).toISOString() }, closed = t.closed || []; delete t.closed;
       store.setSetting('mt4.terminal', t);
+      // the trial's record: the day's first equity reading, and each closed trade once (EA 1.06)
+      if (t.equity > 0) store.mt4Equity({ date: t.seenAt.slice(0, 10), at: t.seenAt, equity: t.equity, balance: t.balance });
+      for (const c of closed) store.mt4Closed({ ...c, seenAt: t.seenAt });
       // which symbols the EA should describe: every mapped one, and searches for unmapped round tickers it was asked about
       // and the tickets this EA was sending without a result: after a restart it looks them up in MT4 before anything else
       const inflight = store.mt4Tickets(50).filter(id => { const ev = store.mt4Events(id), sub = ev.find(e => e.kind === 'submitting');

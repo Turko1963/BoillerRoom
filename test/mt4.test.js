@@ -391,6 +391,9 @@ test('auto: a lower risk sizes smaller, never a higher one; EA 1.05 open orders 
       const full = env.mt4.preview(r), half = env.mt4.preview(r, { riskPct: 0.25 }), more = env.mt4.preview(r, { riskPct: 5 });
       assert.ok(half.size.lots < full.size.lots); assert.equal(more.size.lots, full.size.lots);
       const a = env.mt4.approve(r, { previewId: half.id, previewHash: half.hash, who: 'auto', riskPct: 0.25 }); assert.equal(a.order.lots, half.order.lots);
+      await env.hello({ openOrders: 3, positions: [], closed: [{ ticket: 77, symbol: 'XOM.US', type: 'BUY', lots: 5, magic: 20261212, openTime: 1, openPrice: 100, closeTime: 2, closePrice: 104, profit: 20, swap: 0, commission: -1 }, { ticket: 'bad', symbol: 'X', type: 'BUY' }] });
+      assert.equal(env.store.mt4ClosedSince(0).length, 1, 'closed trades kept once, bad rows dropped');
+      assert.equal((await env.call('GET', '/mt4/trial')).body.started, false);
       const s = await env.call('GET', '/mt4/auto'); assert.equal(s.status, 200); assert.equal(s.body.on, false); assert.equal(s.body.open, 3); assert.equal(s.body.limits.maxOpen, 10);
     }
   } finally { env.close(); }

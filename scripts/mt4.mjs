@@ -80,6 +80,7 @@ try {
     // the auto-trader (server/engine/autotrade.js): its limits are in code; this only turns it on or off
     if (a === 'off') { set('auto', { on: false, at: new Date().toISOString(), by: 'owner (terminal)' }); console.log('Automatic trading OFF. Open positions are not touched.'); }
     else if (a === 'on') { const why = [b, ...rest].join(' ').trim(); if (why.length < 10) throw new Error('usage: auto on "<the owner\'s decision: when and how>"');
+      if (!get('auto.trial')) set('auto.trial', { start: new Date().toISOString(), equity: get('mt4.terminal')?.equity ?? null, days: 91 });
       set('auto', { on: true, at: new Date().toISOString(), by: 'owner (terminal)', decision: why }); console.log(`Automatic trading ON. Limits: ${Object.entries(AUTO).map(([k, v]) => `${k} ${v.value}`).join(', ')}. Live execution and the kill switch still apply.`); }
     else console.log(JSON.stringify({ auto: get('auto') || { on: false }, day: get('auto.day') || null, log: (get('auto.log') || []).slice(-15), limits: Object.fromEntries(Object.entries(AUTO).map(([k, v]) => [k, v.value])) }, null, 2));
   } else if (cmd === 'tickets') {

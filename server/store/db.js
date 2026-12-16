@@ -250,6 +250,18 @@ export function openStore(path) {
     );
     CREATE TRIGGER IF NOT EXISTS scan_review_outcomes_no_update BEFORE UPDATE ON scan_review_outcomes BEGIN SELECT RAISE(ABORT, 'scan review outcomes are written once'); END;
     CREATE TRIGGER IF NOT EXISTS scan_review_outcomes_no_delete BEFORE DELETE ON scan_review_outcomes BEGIN SELECT RAISE(ABORT, 'scan review outcomes are written once'); END;
+    -- the trial of the auto-trader: one equity reading a day from the MT4 terminal, and every closed trade the EA reports
+    CREATE TABLE IF NOT EXISTS mt4_equity (
+      date TEXT PRIMARY KEY, at TEXT NOT NULL, equity REAL, balance REAL
+    );
+    CREATE TABLE IF NOT EXISTS mt4_closed (
+      ticket INTEGER PRIMARY KEY, seen_at TEXT NOT NULL, symbol TEXT NOT NULL, type TEXT, lots REAL, magic INTEGER, comment TEXT,
+      open_time INTEGER, open_price REAL, close_time INTEGER, close_price REAL, sl REAL, tp REAL, profit REAL, swap REAL, commission REAL
+    );
+    CREATE TRIGGER IF NOT EXISTS mt4_equity_no_update BEFORE UPDATE ON mt4_equity BEGIN SELECT RAISE(ABORT, 'written once'); END;
+    CREATE TRIGGER IF NOT EXISTS mt4_equity_no_delete BEFORE DELETE ON mt4_equity BEGIN SELECT RAISE(ABORT, 'written once'); END;
+    CREATE TRIGGER IF NOT EXISTS mt4_closed_no_update BEFORE UPDATE ON mt4_closed BEGIN SELECT RAISE(ABORT, 'written once'); END;
+    CREATE TRIGGER IF NOT EXISTS mt4_closed_no_delete BEFORE DELETE ON mt4_closed BEGIN SELECT RAISE(ABORT, 'written once'); END;
     -- every attempt at the members' code
     CREATE TABLE IF NOT EXISTS auth_attempts (
       ts          INTEGER NOT NULL,
@@ -449,6 +461,11 @@ export function openStore(path) {
     mt4Tickets: (limit = 50) => db.prepare('SELECT id FROM mt4_tickets ORDER BY created_at DESC LIMIT ?').all(limit).map(r => r.id),
     // one row per step; a second claim, submission, result, fill or review of the same ticket is refused (returns false)
     mt4Event: e => { try { db.prepare('INSERT INTO mt4_events (ticket_id, kind, instance, at, data) VALUES (?, ?, ?, ?, ?)').run(e.ticketId, e.kind, e.instance || null, e.at, JSON.stringify(e.data || {})); return true; } catch (x) { if (/UNIQUE/.test(x.message)) return false; throw x; } },
+    mt4Equity: e => db.prepare('INSERT OR IGNORE INTO mt4_equity (date, at, equity, balance) VALUES (?, ?, ?, ?)').run(e.date, e.at, e.equity ?? null, e.balance ?? null).changes > 0,
+    mt4EquitySince: date => db.prepare('SELECT date, at, equity, balance FROM mt4_equity WHERE date >= ? ORDER BY date').all(date),
+    mt4Closed: c => db.prepare('INSERT OR IGNORE INTO mt4_closed (ticket, seen_at, symbol, type, lots, magic, comment, open_time, open_price, close_time, close_price, sl, tp, profit, swap, commission) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(c.ticket, c.seenAt, c.symbol, c.type ?? null, c.lots ?? null, c.magic ?? null, c.comment ?? null, c.openTime ?? null, c.openPrice ?? null, c.closeTime ?? null, c.closePrice ?? null, c.sl ?? null, c.tp ?? null, c.profit ?? null, c.swap ?? null, c.commission ?? null).changes > 0,
+    mt4ClosedSince: sec => db.prepare('SELECT ticket, symbol, type, lots, magic, comment, open_time AS openTime, open_price AS openPrice, close_time AS closeTime, close_price AS closePrice, sl, tp, profit, swap, commission FROM mt4_closed WHERE close_time >= ? ORDER BY close_time').all(sec),
     mt4Events: id => db.prepare('SELECT * FROM mt4_events WHERE ticket_id = ? ORDER BY id').all(id).map(r => ({ kind: r.kind, instance: r.instance, at: r.at, data: JSON.parse(r.data || '{}') })),
     // for tests: run a statement directly (the triggers still apply)
     tryRaw: sql => db.exec(sql),

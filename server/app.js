@@ -29,7 +29,7 @@ import * as claudeAi from './ai/claude.js';
 import { enrich, alertsFrom, accountArgs } from './engine/scanplus.js';
 import { estimate as reviewEstimate, reviewScan, logReview, reviewStats, REVIEW, REVIEW_MODEL } from './engine/scanreview.js';
 import * as geminiAi from './ai/gemini.js';
-import { autoRun, autoStatus, AUTO } from './engine/autotrade.js';
+import { autoRun, autoStatus, trialReport, AUTO } from './engine/autotrade.js';
 
 const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 // The room is served only behind a session, so it lives outside public/.
@@ -143,7 +143,11 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
         terminalTradeAllowed: bool(b.terminalTradeAllowed), connected: bool(b.connected), liveInput: bool(b.liveInput), eaVersion: str(b.eaVersion) ? b.eaVersion : null, specs: S, search,
         // EA 1.05+: every open order in the account (ours or not), for the limit of 10 open at once
         openOrders: Number.isInteger(b.openOrders) && b.openOrders >= 0 ? b.openOrders : null,
-        positions: (Array.isArray(b.positions) ? b.positions : []).slice(0, 50).filter(x => x && str(x.symbol)).map(x => ({ symbol: x.symbol, type: str(x.type) ? x.type : null, lots: num(x.lots), magic: num(x.magic) })) }));
+        positions: (Array.isArray(b.positions) ? b.positions : []).slice(0, 50).filter(x => x && str(x.symbol)).map(x => ({ symbol: x.symbol, type: str(x.type) ? x.type : null, lots: num(x.lots), magic: num(x.magic) })),
+        // EA 1.06+: closed trades of the last 100 days (BackStage's magic number), each kept once for the trial's results
+        closed: (Array.isArray(b.closed) ? b.closed : []).slice(0, 200).filter(x => x && Number.isInteger(x.ticket) && x.ticket > 0 && str(x.symbol) && ['BUY', 'SELL'].includes(x.type))
+          .map(x => ({ ticket: x.ticket, symbol: x.symbol, type: x.type, lots: num(x.lots), magic: num(x.magic), comment: str(x.comment) ? x.comment : null, openTime: num(x.openTime), openPrice: num(x.openPrice),
+            closeTime: num(x.closeTime), closePrice: num(x.closePrice), sl: num(x.sl), tp: num(x.tp), profit: num(x.profit), swap: num(x.swap), commission: num(x.commission) })) }));
     });
     ea.post('/next', (req, res) => res.json(mt4.next({ instance: req.body?.instance, login: req.body?.login != null ? String(req.body.login) : null, server: req.body?.server })));
     ea.post('/submitting', (req, res) => { const r = mt4.submitting({ ticketId: String(req.body?.ticketId || ''), instance: req.body?.instance }); res.status(r.ok ? 200 : 409).json(r); });
@@ -331,7 +335,7 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
     o.alerts = alertsFrom(o);
     o.review = { ...reviewEstimate(o), ready: !!(reviewAsk || claudeAi.ready()), perDay: REVIEW.perDay, left: Math.max(0, REVIEW.perDay - store.scanReviewsSince(today())),
       spentToday: +store.scanReviewSpendSince(today()).toFixed(4), capUsd: AUTO.aiUsdPerDay.value };
-    if (mt4) o.auto = { ...autoStatus(store, mt4), watchdog: watchdogNow() };
+    if (mt4) o.auto = { ...autoStatus(store, mt4), watchdog: watchdogNow(), trial: trialReport(store, mt4) };
     return o;
   };
   const budget = () => { const s = settingsOf(), used = store.scanDebatesSince(today()); return { aiPerDay: s.aiPerDay, usedToday: used, left: Math.max(0, s.aiPerDay - used), topN: s.topN, note: 'An AI debate is a paid model call, so it runs only when you click, on the top names, up to this many a day. Rules debates are free and not counted.' }; };
@@ -441,7 +445,8 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
   const askNow = () => reviewAsk || (claudeAi.ready() ? claudeAi.ask : null);
   app.locals.autoRun = scanned => autoRun(scanned, { store, mt4, ask: askNow(), fxFor: r => mt4Fx(r),
     runRound: brief => runRound({ brief, mode: 'trader', brain: 'rules', member: 'auto' }) });
-  api.get('/mt4/auto', mt4On, (req, res) => res.json({ ...autoStatus(store, mt4), watchdog: watchdogNow() }));
+  api.get('/mt4/auto', mt4On, (req, res) => res.json({ ...autoStatus(store, mt4), watchdog: watchdogNow(), trial: trialReport(store, mt4) }));
+  api.get('/mt4/trial', mt4On, (req, res) => res.json(trialReport(store, mt4)));
   // the switch from the room: on only by an admin (the owner, signed in with their own code) who types the account number;
   // off by any trader. The limits stay in code. The kill switch and live execution still apply.
   api.post('/mt4/auto', mt4On, trade, (req, res) => {
@@ -453,9 +458,10 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
       const acct = String(req.body?.account || ''), allow = mt4.settings().allowlist || [];
       if (!allow.some(a => String(a.login) === acct)) return res.status(400).json({ error: 'Type the MT4 account number to confirm' });
     }
+    if (on && !store.setting('auto.trial')) store.setSetting('auto.trial', { start: new Date().toISOString(), equity: mt4.terminal()?.equity ?? null, days: 91 });
     store.setSetting('auto', { on, at: new Date().toISOString(), by: `${who(req)} (room)`, ...(on ? { decision: 'turned on in the room after typing the account number', account: String(req.body.account) } : {}) });
     console.warn(`[auto] turned ${on ? 'ON' : 'off'} in the room by ${who(req)}`);
-    res.json({ ...autoStatus(store, mt4), watchdog: watchdogNow() });
+    res.json({ ...autoStatus(store, mt4), watchdog: watchdogNow(), trial: trialReport(store, mt4) });
   });
   api.get('/mt4/tickets/:id', mt4On, (req, res) => { const s = /^[0-9a-f]{12}$/.test(req.params.id) ? mt4.status(req.params.id) : null; s ? res.json(s) : res.status(404).json({ error: 'No such ticket' }); });
   api.post('/mt4/kill', mt4On, (req, res) => {

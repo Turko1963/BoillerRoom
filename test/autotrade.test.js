@@ -1,7 +1,7 @@
 // The auto-trader's limits and flow (fake bridge, fake model, fake debate), and the watchdog's verdict. No network.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { gate, notionalOf, pickNames, autoRun, autoStatus, AUTO } from '../server/engine/autotrade.js';
+import { gate, notionalOf, pickNames, autoRun, autoStatus, trialReport, AUTO } from '../server/engine/autotrade.js';
 import { assess, prune } from '../server/engine/watchdog.js';
 
 const NOW = Date.parse('2026-12-16T08:30:00Z');
@@ -85,4 +85,21 @@ test('watchdog: restarts what is down (never a running tunnel), flags a silent E
   const names = Array.from({ length: 30 * 24 }, (_, i) => { const d = new Date(NOW - i * 3600e3); return `boilerroom-${d.toISOString().slice(0, 10)}-${String(d.getUTCHours()).padStart(2, '0')}.db`; });
   const gone = new Set(prune(names, NOW)), kept = names.filter(n => !gone.has(n));
   assert.ok(kept.length >= 24 && kept.length <= 24 + 15); assert.ok(kept.includes(names[0]));
+});
+
+test('trial: equity once a day, closed trades once each, only ours counted, a verdict only after 20', async () => {
+  const { openStore } = await import('../server/store/db.js');
+  const store = openStore(':memory:');
+  try {
+    assert.equal(trialReport(store, null).started, false);
+    store.setSetting('auto.trial', { start: new Date(NOW).toISOString(), equity: 1500, days: 91 });
+    assert.equal(store.mt4Equity({ date: '2026-12-16', at: 'x', equity: 1500, balance: 1500 }), true);
+    assert.equal(store.mt4Equity({ date: '2026-12-16', at: 'y', equity: 1490, balance: 1500 }), false, 'the day\'s first reading only');
+    const t = Math.floor(NOW / 1000) + 3600, mk = (ticket, profit, magic = 20261212) => ({ ticket, seenAt: 'x', symbol: 'LEUMI#', type: 'BUY', lots: 10, magic, closeTime: t, profit, swap: 0, commission: -1 });
+    store.mt4Closed(mk(1, 10)); store.mt4Closed(mk(1, 99)); store.mt4Closed(mk(2, -5)); store.mt4Closed(mk(3, 50, 7));
+    const mt4 = { magic: 20261212, terminal: () => ({ equity: 1505, currency: 'USD', positions: [{ symbol: 'A#', magic: 20261212 }, { symbol: 'B#', magic: 1 }] }) };
+    const r = trialReport(store, mt4, NOW + 2 * 864e5);
+    assert.equal(r.day, 3); assert.equal(r.closed.n, 2); assert.equal(r.closed.wins, 1); assert.equal(r.closed.net, 3); assert.equal(r.open, 1);
+    assert.equal(r.equity.changePct, 0.33); assert.match(r.verdict, /Too early/);
+  } finally { store.close(); }
 });

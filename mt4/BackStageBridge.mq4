@@ -19,7 +19,7 @@
 //| Advisors > "Allow WebRequest for listed URL".                    |
 //+------------------------------------------------------------------+
 #property copyright "BackStage"
-#property version   "1.05"
+#property version   "1.06"
 #property strict
 
 input string BackStageUrl    = "https://your-backstage-host/api/mt4/ea"; // the EA endpoint (https only)
@@ -185,6 +185,18 @@ string Positions() {
    return "[" + s + "]";
 }
 
+//--- BackStage's closed trades of the last 100 days (its magic number), for the trial's results (EA 1.06) -------------------
+string Closed() {
+   string s = ""; int n = 0; datetime from = TimeCurrent() - 100 * 86400;
+   for(int i = OrdersHistoryTotal() - 1; i >= 0 && n < 200; i--)
+      if(OrderSelect(i, SELECT_BY_POS, MODE_HISTORY) && OrderMagicNumber() == MagicNumber && (OrderType() == OP_BUY || OrderType() == OP_SELL) && OrderCloseTime() >= from) {
+         s += (s == "" ? "" : ",") + "{\"ticket\":" + IntegerToString(OrderTicket()) + ",\"symbol\":" + Q(OrderSymbol()) + ",\"type\":" + Q(TypeName(OrderType())) + ",\"lots\":" + D(OrderLots(), 4)
+            + ",\"magic\":" + IntegerToString(OrderMagicNumber()) + ",\"comment\":" + Q(OrderComment()) + ",\"openTime\":" + IntegerToString((long)OrderOpenTime()) + ",\"openPrice\":" + D(OrderOpenPrice())
+            + ",\"closeTime\":" + IntegerToString((long)OrderCloseTime()) + ",\"closePrice\":" + D(OrderClosePrice()) + ",\"sl\":" + D(OrderStopLoss()) + ",\"tp\":" + D(OrderTakeProfit())
+            + ",\"profit\":" + D(OrderProfit(), 2) + ",\"swap\":" + D(OrderSwap(), 2) + ",\"commission\":" + D(OrderCommission(), 2) + "}"; n++; }
+   return "[" + s + "]";
+}
+
 //--- 1. hello -----------------------------------------------------------------------------------------------------------
 string TradeMode(string s) {
    long m = SymbolInfoInteger(s, SYMBOL_TRADE_MODE);
@@ -236,7 +248,7 @@ bool Hello() {
       + ",\"currency\":" + Q(AccountCurrency()) + ",\"equity\":" + D(AccountEquity(), 2) + ",\"balance\":" + D(AccountBalance(), 2) + ",\"freeMargin\":" + D(AccountFreeMargin(), 2)
       + ",\"leverage\":" + IntegerToString(AccountLeverage()) + ",\"tradeAllowed\":" + B(AccountInfoInteger(ACCOUNT_TRADE_ALLOWED) != 0)
       + ",\"expertEnabled\":" + B(AccountInfoInteger(ACCOUNT_TRADE_EXPERT) != 0) + ",\"terminalTradeAllowed\":" + B(TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) != 0)
-      + ",\"connected\":" + B(IsConnected()) + ",\"liveInput\":" + B(LiveTrading) + ",\"eaVersion\":\"1.05\",\"openOrders\":" + IntegerToString(OrdersTotal()) + ",\"positions\":" + Positions() + ",\"specs\":{" + specs + "},\"search\":{" + search + "}}";
+      + ",\"connected\":" + B(IsConnected()) + ",\"liveInput\":" + B(LiveTrading) + ",\"eaVersion\":\"1.06\",\"openOrders\":" + IntegerToString(OrdersTotal()) + ",\"positions\":" + Positions() + ",\"closed\":" + Closed() + ",\"specs\":{" + specs + "},\"search\":{" + search + "}}";
    string resp;
    if(Post("/hello", body, resp) != 200) return false;
    JsonStrings(resp, "wanted", g_wanted);
