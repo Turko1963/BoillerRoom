@@ -1,0 +1,114 @@
+// The auto-trader (Colmex MT4, the owner's decision of 2026-12-15): after each open, the names the open scan flagged
+// ("Ready now"), kept only when the AI review (Sonnet, within the day's AI budget) puts them up for a debate, then a Rules
+// debate, then the bridge's own preview and approval with "auto" as the approver. Nothing here talks to MT4: the EA still
+// claims each signed ticket, checks it again and sends it; the kill switch and live switch still stop everything.
+//
+// The limits (AUTO) are hard: the owner changes them in code, not in the room. Off unless `npm run mt4 -- auto on`.
+import { estimate, reviewScan, logReview } from './scanreview.js';
+
+export const AUTO = {
+  riskPct: { value: 0.5, why: 'Risk per automatic order: 0.5% of equity to the stop (half of a hand-approved order).' },
+  maxOpen: { value: 10, why: 'At most 10 orders and positions open in MT4 at once (every one in the account, ours or not).' },
+  maxNewPerDay: { value: 3, why: 'At most 3 new automatic orders a day.' },
+  dayLossPct: { value: 2, why: 'No new order once equity is 2% under the day\'s first reading.' },
+  maxNotionalPct: { value: 20, why: 'One order\'s value at most 20% of equity: small positions even when the stop is close.' },
+  aiUsdPerDay: { value: 1, why: 'Paid AI calls (the scan reviews) at most $1 a day, at list prices, automatic and by click together.' }
+};
+const V = k => AUTO[k].value;
+const r2 = v => +(+v).toFixed(2);
+export const dayOf = t => new Date(t).toISOString().slice(0, 10);
+
+/**
+ * May a new automatic order go now? Pure. terminal: the EA's last report (openOrders from EA 1.05); day: { date, equity,
+ * trades }; inflight: approved tickets with no broker answer yet. Every reason it may not is listed.
+ */
+export function gate({ auto, live, kill, terminal, day, inflight = 0 }) {
+  const no = [];
+  if (!auto?.on) no.push('Automatic trading is off (npm run mt4 -- auto on).');
+  if (!live) no.push('Live execution is off.');
+  if (kill) no.push('The kill switch is on.');
+  if (!terminal) no.push('No MT4 terminal has reported.');
+  const open = terminal?.openOrders;
+  if (terminal && !Number.isFinite(open)) no.push('The EA does not report its open orders yet: install EA 1.05 (it counts them, for the limit of 10).');
+  const n = (Number.isFinite(open) ? open : 0) + inflight;
+  if (Number.isFinite(open) && n >= V('maxOpen')) no.push(`${n} orders and positions open or on their way: the limit is ${V('maxOpen')}.`);
+  const made = day?.trades?.length || 0;
+  if (made >= V('maxNewPerDay')) no.push(`${made} automatic orders today: the limit is ${V('maxNewPerDay')}.`);
+  const eq = terminal?.equity, start = day?.equity;
+  if (eq > 0 && start > 0 && (eq / start - 1) * 100 <= -V('dayLossPct')) no.push(`Equity ${r2(eq)} is ${r2((1 - eq / start) * 100)}% under today's first reading ${r2(start)}: no new order today (limit ${V('dayLossPct')}%).`);
+  return { ok: no.length === 0, why: no, open: n };
+}
+
+/** The order's value in the account's currency, from the bridge's preview: the risk to the stop over the stop's distance. */
+export function notionalOf(p) {
+  const e = p?.planLevels?.entry, s = p?.planLevels?.stop, risk = p?.risk?.atStop;
+  if (!(e > 0 && s > 0 && e !== s && risk >= 0)) return null;
+  return r2(risk * e / Math.abs(e - s));
+}
+
+/** The names to try: flagged after the open and put up for a debate by the AI review, in the scan's order. */
+export const pickNames = (alerts, review) => {
+  const up = new Set((review?.picks || []).filter(p => p.verdict === 'debate').map(p => p.symbol));
+  return (alerts || []).filter(a => up.has(a.symbol));
+};
+
+/**
+ * One market's open: review (if the AI budget allows), then up to the limits, a Rules debate and an approval per name.
+ * deps: { store, mt4, ask, runRound(brief) -> saved round, fxFor(round) -> fx, log, now }. Returns what it did, per name.
+ */
+export async function autoRun({ market, out, alerts }, { store, mt4, ask, runRound, fxFor = async () => null, log = console.log, now = Date.now() }) {
+  const done = [], note = (symbol, what, extra = {}) => { const e = { at: new Date(now).toISOString(), market, symbol, what, ...extra }; done.push(e); log(`[auto] ${market} ${symbol || '-'}: ${what}`); };
+  const finish = () => { store.setSetting('auto.log', [...(store.setting('auto.log') || []), ...done].slice(-100)); return done; };
+  const auto = store.setting('auto'), mt = mt4?.settings?.() || {};
+  if (!mt4 || !auto?.on) { note(null, !mt4 ? 'no MT4 bridge' : 'automatic trading is off'); return finish(); }
+  // the day's first equity reading: the daily loss limit is measured from it
+  const term = mt4.terminal(), today = dayOf(now);
+  let day = store.setting('auto.day');
+  if (day?.date !== today) { day = { date: today, equity: term?.equity ?? null, trades: [] }; store.setSetting('auto.day', day); }
+  if (!alerts?.length) { note(null, 'nothing flagged after the open'); return finish(); }
+  const pre = gate({ auto, live: mt.live, kill: mt.kill, terminal: term, day });
+  if (!pre.ok) { note(null, 'no order: ' + pre.why.join(' ')); return finish(); }
+  // the AI review: within the day's budget, or no automatic order (the review is the second opinion the owner asked for)
+  if (!ask) { note(null, 'no order: Claude is not set up on the server, so there is no AI review'); return finish(); }
+  const spent = store.scanReviewSpendSince(today), est = estimate(out).usd;
+  if (spent + est > V('aiUsdPerDay')) { note(null, `no order: the AI review would cost about $${est}, and $${r2(spent)} of today's $${V('aiUsdPerDay')} is spent`); return finish(); }
+  let review;
+  try { review = await reviewScan(out, { ask }); logReview(store, review, out, { who: 'auto', now }); }
+  catch (e) { note(null, 'no order: the AI review failed (' + String(e.message).slice(0, 160) + ')'); return finish(); }
+  note(null, `AI review: ${review.picks.filter(p => p.verdict === 'debate').length} of ${review.names} up for a debate, $${review.usd}`, { usd: review.usd });
+  const names = pickNames(alerts, review);
+  if (!names.length) { note(null, 'no order: the AI review put none of the flagged names up for a debate'); return finish(); }
+  const held = new Set((term?.positions || []).map(p => p.symbol));
+  let inflight = 0;
+  for (const a of names) {
+    day = store.setting('auto.day');
+    const g = gate({ auto: store.setting('auto'), live: mt4.settings().live, kill: mt4.settings().kill, terminal: mt4.terminal(), day, inflight });
+    if (!g.ok) { note(a.symbol, 'stopped: ' + g.why.join(' ')); break; }
+    if (held.has(a.colmex) || day.trades.some(t => t.symbol === a.symbol)) { note(a.symbol, 'skipped: already held or traded today'); continue; }
+    let round;
+    try { round = await runRound(`Is ${a.symbol} a trade right now?`); } catch (e) { note(a.symbol, 'skipped: the debate failed (' + String(e.message).slice(0, 120) + ')'); continue; }
+    const want = a.side === 'short' ? 'sell' : 'buy';
+    if (round.tradePlan?.side !== want) { note(a.symbol, `skipped: the Rules debate said ${round.direction || round.ticket?.side || 'no trade'}, not ${a.side}`, { roundId: round.id }); continue; }
+    const fx = await fxFor(round), p = mt4.preview(round, { fx, riskPct: V('riskPct') });
+    if (!p.ok) { note(a.symbol, 'skipped: ' + (p.blocked || []).join(' '), { roundId: round.id }); continue; }
+    const value = notionalOf(p), eq = p.account?.equity;
+    if (!(value > 0 && eq > 0) || value / eq * 100 > V('maxNotionalPct')) { note(a.symbol, `skipped: the order's value ${value ?? '?'} ${p.account?.currency || ''} is over ${V('maxNotionalPct')}% of equity`, { roundId: round.id }); continue; }
+    try {
+      const t = mt4.approve(round, { previewId: p.id, previewHash: p.hash, who: 'auto (rules + Sonnet review)', fx, riskPct: V('riskPct') });
+      store.setSetting('auto.day', { ...day, trades: [...day.trades, { symbol: a.symbol, colmex: a.colmex, ticketId: t.ticketId, at: new Date(now).toISOString() }] });
+      inflight++; held.add(a.colmex);
+      note(a.symbol, `sent: ${t.order.side} ${t.order.lots} ${t.order.symbol}, stop ${t.order.sl}, target ${t.order.tp}, risk ${p.risk.atStop} ${p.risk.currency}, value ${value}`, { roundId: round.id, ticketId: t.ticketId });
+    } catch (e) { note(a.symbol, 'not approved: ' + String(e.message).slice(0, 200), { roundId: round.id }); }
+  }
+  return finish();
+}
+
+/** For the room: the switch, the limits, today's orders and AI spend, the open count and the latest decisions. */
+export function autoStatus(store, mt4, now = Date.now()) {
+  const term = mt4?.terminal?.() || null, day = store.setting('auto.day'), today = dayOf(now), mt = mt4?.settings?.() || {};
+  const d = day?.date === today ? day : { date: today, equity: null, trades: [] };
+  return { on: !!store.setting('auto')?.on, since: store.setting('auto') || null, limits: Object.fromEntries(Object.entries(AUTO).map(([k, v]) => [k, v.value])),
+    today: { trades: d.trades, equityStart: d.equity }, open: Number.isFinite(term?.openOrders) ? term.openOrders : null,
+    ai: { spent: r2(store.scanReviewSpendSince(today)), cap: V('aiUsdPerDay') }, gate: gate({ auto: store.setting('auto'), live: mt.live, kill: mt.kill, terminal: term, day: d }),
+    log: (store.setting('auto.log') || []).slice(-20) };
+}

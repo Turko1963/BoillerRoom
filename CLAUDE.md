@@ -115,6 +115,14 @@ Keep that contract. If you change the shape of the round, update the frontend in
   `REVIEW.perDay` cap; tables `scan_reviews`, `scan_review_picks`, `scan_review_outcomes` append-only, graded like signals).
   `createApp({ reviewAsk })` takes a fake model in tests. `test/scanplus.test.js`.
 
+- Auto-trader (the owner's decision, 2026-12-15): `server/engine/autotrade.js` (`AUTO` limits in code: 0.5% risk, at most 10 open
+  orders in MT4 (EA 1.05 reports `openOrders`), 3 new a day, 2% daily loss stop, an order at most 20% of equity, paid AI $1 a day shared
+  with the room's reviews). After each open scan the clock calls `app.locals.autoRun`: Sonnet review (verdict `debate`), Rules debate
+  (`runRound` in app.js), the bridge's preview and approve with `who: 'auto'` and the lower `riskPct` (never higher than the owner's).
+  Off unless `npm run mt4 -- auto on "<decision>"`. `GET /api/mt4/auto`. Watchdog: `server/engine/watchdog.js` (pure) and
+  `scripts/watchdog.mjs` (hourly cron: restarts a stopped process, never a running tunnel; backs up the DB to `data/backups`;
+  writes `data/watchdog.json`, shown in the room). `test/autotrade.test.js`.
+
 ## Running in a Claude Code cloud session
 
 Outbound HTTPS goes through a proxy there, and Node's fetch only uses it with `NODE_USE_ENV_PROXY=1`:

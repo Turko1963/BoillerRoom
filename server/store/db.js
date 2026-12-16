@@ -388,6 +388,7 @@ export function openStore(path) {
       for (const p of picks) ins.run(id, p.symbol, p.verdict, p.side, p.why ?? null, p.trap ?? null, p.price ?? null, p.currency ?? null, p.market ?? null, p.benchmark ?? null, p.candleDate, p.horizon);
       return Number(id); },
     scanReviewsSince: since => db.prepare('SELECT COUNT(*) AS n FROM scan_reviews WHERE created_at >= ?').get(since).n,
+    scanReviewSpendSince: since => db.prepare('SELECT COALESCE(SUM(usd), 0) AS s FROM scan_reviews WHERE created_at >= ?').get(since).s,
     scanReviewPicks: () => db.prepare('SELECT p.id, p.review_id AS reviewId, p.symbol, p.verdict, p.side, p.price, p.benchmark, p.candle_date AS candleDate, p.horizon, r.model, o.status, o.ret, o.bench_ret AS benchRet, o.excess FROM scan_review_picks p JOIN scan_reviews r ON r.id = p.review_id LEFT JOIN scan_review_outcomes o ON o.pick_id = p.id ORDER BY p.id').all(),
     saveScanReviewOutcome: o => db.prepare('INSERT OR IGNORE INTO scan_review_outcomes (pick_id, graded_at, status, exit_date, ret, bench_ret, excess) VALUES (?, ?, ?, ?, ?, ?, ?)').run(o.pickId, o.gradedAt, o.status, o.exitDate ?? null, o.ret ?? null, o.benchRet ?? null, o.excess ?? null),
     scanDebatesSince: since => db.prepare("SELECT COUNT(*) AS n FROM scan_debates WHERE brain != 'rules' AND created_at >= ?").get(since).n,

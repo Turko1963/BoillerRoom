@@ -12,11 +12,13 @@
 //   npm run mt4 -- live off
 //   npm run mt4 -- kill on | kill off                the kill switch: no new submissions; existing orders untouched
 //   npm run mt4 -- tickets                           the latest tickets and their state
+//   npm run mt4 -- auto on "<decision>" | auto off | auto   automatic trading (limits in server/engine/autotrade.js)
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, chmodSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { openStore } from '../server/store/db.js';
 import { createMt4Bridge, MT4 } from '../server/broker/mt4.js';
+import { AUTO } from '../server/engine/autotrade.js';
 
 const store = openStore(process.env.DB_PATH || 'data/boilerroom.db');
 const [cmd, a, b, ...rest] = process.argv.slice(2);
@@ -74,8 +76,14 @@ try {
       if (!allow.some(x => x.login === typed)) throw new Error('Not turned on: the number does not match the allowlist.');
       set('mt4.live', { on: true, at: new Date().toISOString(), by: 'owner (terminal)', brokerApproval: approval, account: typed }); console.log('Live execution ON. Each order still needs its own approval in BackStage, and LiveTrading=true in the EA.');
     } else throw new Error('usage: live on "<broker approval>" | live off');
+  } else if (cmd === 'auto') {
+    // the auto-trader (server/engine/autotrade.js): its limits are in code; this only turns it on or off
+    if (a === 'off') { set('auto', { on: false, at: new Date().toISOString(), by: 'owner (terminal)' }); console.log('Automatic trading OFF. Open positions are not touched.'); }
+    else if (a === 'on') { const why = [b, ...rest].join(' ').trim(); if (why.length < 10) throw new Error('usage: auto on "<the owner\'s decision: when and how>"');
+      set('auto', { on: true, at: new Date().toISOString(), by: 'owner (terminal)', decision: why }); console.log(`Automatic trading ON. Limits: ${Object.entries(AUTO).map(([k, v]) => `${k} ${v.value}`).join(', ')}. Live execution and the kill switch still apply.`); }
+    else console.log(JSON.stringify({ auto: get('auto') || { on: false }, day: get('auto.day') || null, log: (get('auto.log') || []).slice(-15), limits: Object.fromEntries(Object.entries(AUTO).map(([k, v]) => [k, v.value])) }, null, 2));
   } else if (cmd === 'tickets') {
     const bridge = createMt4Bridge({ store, secrets: { eaToken: 'x', ticketKey: 'x' }, log: () => {} });
     for (const id of store.mt4Tickets(20)) { const s = bridge.status(id); console.log(`${id} ${s.state.padEnd(12)} ${s.order.side} ${s.order.lots} ${s.order.symbol} approved ${s.approvedAt} by ${s.approvedBy}${s.broker ? ` broker #${s.broker.ticket ?? '?'} ${s.broker.price ?? ''} ${s.broker.error ? 'error ' + s.broker.error : ''}` : ''}`); }
-  } else console.log('usage: status | keys | allow | disallow | map | map-colmex | search | risk | commission | live on|off | kill on|off | tickets');
+  } else console.log('usage: status | keys | allow | disallow | map | map-colmex | search | risk | commission | live on|off | kill on|off | auto on|off | tickets');
 } catch (e) { console.error(e.message); process.exitCode = 1; } finally { store.close(); }

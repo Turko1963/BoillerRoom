@@ -75,7 +75,8 @@ test('the after-open scan runs once per market a day, from the exchange\'s own s
   const scan = async ({ symbols }) => { scanned.push(symbols); return { candidates: [cand()] }; };
   const universe = { symbols: ['PFE', 'KO', 'LUMI.TA'] };
   const r = await openScan({ store, market, scan, universe, now: NOW });
-  assert.deepEqual(r, [{ market: 'US', names: 2, alerts: 1 }]);
+  assert.deepEqual(r.map(({ market, names, alerts }) => ({ market, names, alerts })), [{ market: 'US', names: 2, alerts: 1 }]);
+  assert.equal(r[0].found[0].symbol, 'PFE', 'the auto-trader gets the scan and its flagged names');
   assert.deepEqual(scanned, [['PFE', 'KO']], 'Tel Aviv was closed: only the US names');
   assert.equal(store.setting('scan.alerts').items[0].symbol, 'PFE');
   assert.deepEqual(await openScan({ store, market, scan, universe, now: NOW + 5 * 60e3 }), [], 'once a day');
@@ -140,5 +141,9 @@ test('API: the scan carries the account and the review estimate; a review needs 
     assert.equal(calls, 1);
     assert.equal((await call('GET', '/scan/reviews')).body.usedToday, 1);
     assert.deepEqual((await call('GET', '/scan/alerts?since=0')).body.items, []);
+    // the owner's $1 a day on paid AI calls, shared with the auto-trader
+    store.saveScanReview({ at: new Date().toISOString(), universe: 'colmex', model: 'x', summary: '', names: 1, usage: null, usd: 0.999, who: 'auto' }, []);
+    const capped = await call('POST', '/scan/review', { universe: 'colmex' });
+    assert.equal(capped.status, 429); assert.match(capped.body.error, /AI budget is \$1/); assert.equal(calls, 1);
   } finally { srv.close(); store.close(); }
 });

@@ -54,7 +54,8 @@ if (process.env.MT4_BRIDGE === 'on') {
   else { const { createMt4Bridge } = await import('./broker/mt4.js'); mt4 = createMt4Bridge({ store, secrets: { eaToken: process.env.MT4_EA_TOKEN, ticketKey: process.env.MT4_TICKET_KEY } });
     console.log(`[mt4] bridge on; live execution ${store.setting('mt4.live')?.on ? 'ON' : 'off'}; kill switch ${store.setting('mt4.kill')?.on ? 'ON' : 'off'}`); }
 }
-const server = createApp({ store, market, broker, mt4 }).listen(PORT, HOST, () => {
+const app = createApp({ store, market, broker, mt4 });
+const server = app.listen(PORT, HOST, () => {
   console.log(`Boiler Room listening on http://${HOST}:${PORT} (market: ${market.name}, db: ${DB_PATH})`);
 });
 
@@ -77,7 +78,10 @@ if (market.name === 'live' && market.scanSources && process.env.SIGNAL_SCANS !==
   if (process.env.SCAN_ALERTS !== 'off') {
     const cx = universeFor('colmex');
     const opens = () => market.fx('ILS', 'USD').catch(() => null).then(fx => openScan({ store, market, scan, universe: cx, settings: settingsOf(), ilsUsd: fx?.rate ?? null, demoted: demotedRules(ruleStats(store.gradedSignals())) }))
-      .then(r => r.length && console.log('[open scan]', r.map(x => `${x.market}: ${x.names} names, ${x.alerts} alert(s)`).join(', '))).catch(e => console.warn('[open scan]', e.message));
+      .then(async r => { if (!r.length) return; console.log('[open scan]', r.map(x => `${x.market}: ${x.names} names, ${x.alerts} alert(s)`).join(', '));
+        // then the auto-trader (off unless npm run mt4 -- auto on): AI review within $1 a day, Rules debate, the bridge's limits
+        if (mt4) for (const x of r) await app.locals.autoRun({ market: x.market, out: x.out, alerts: x.found }).catch(e => console.warn('[auto]', e.message)); })
+      .catch(e => console.warn('[open scan]', e.message));
     if (cx) setInterval(opens, 5 * 60e3).unref();
   }
   // the AI reviews' picks, graded like the signals

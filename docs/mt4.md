@@ -130,3 +130,19 @@ tab shows no new order.
 - **Compilation:** the EA has not been compiled here; MetaEditor must report 0 errors.
 - **Server time:** quote times are converted from the broker's server time with a rounded offset; check that a fresh quote
   shows as fresh in the preview.
+
+
+## Automatic trading (from 2026-12-15, the owner's decision)
+
+After each open (Tel Aviv and Wall Street), the server scans the Colmex list, asks Sonnet to review the flagged names (paid AI
+at most $1 a day), runs a Rules debate on each name the review puts up for a debate, and approves the order itself ("auto").
+The EA still checks and sends each ticket. Limits (in `server/engine/autotrade.js`, changed only in code): 0.5% risk per order,
+at most 10 open orders in MT4, 3 new orders a day, no new order after a 2% loss in the day, an order's value at most 20% of equity.
+
+- `npm run mt4 -- auto on "<decision>"`, `npm run mt4 -- auto off`, `npm run mt4 -- auto` (status and the latest decisions).
+- The kill switch and `live off` stop it like any order.
+- It needs **EA 1.05**, which reports the open orders: replace `BackStageBridge.mq4`, compile (F7) and re-attach it (same inputs).
+  Until then it does nothing and says why.
+- Watchdog: `npm run watchdog` every hour from cron (`17 * * * *`). It restarts a stopped `boiler-room` or `tunnel`, checks the
+  app, the tunnel, the EA and the disk, backs up the database to `data/backups` (24 hourly, 14 daily), and writes
+  `data/watchdog.json`, which the room shows under the Colmex account line.

@@ -29,6 +29,7 @@ import * as claudeAi from './ai/claude.js';
 import { enrich, alertsFrom, accountArgs } from './engine/scanplus.js';
 import { estimate as reviewEstimate, reviewScan, logReview, reviewStats, REVIEW, REVIEW_MODEL } from './engine/scanreview.js';
 import * as geminiAi from './ai/gemini.js';
+import { autoRun, autoStatus, AUTO } from './engine/autotrade.js';
 
 const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 // The room is served only behind a session, so it lives outside public/.
@@ -139,7 +140,10 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
       const search = b.search && typeof b.search === 'object' ? Object.fromEntries(Object.entries(b.search).slice(0, 20).map(([k, v]) => [String(k).slice(0, 12), (Array.isArray(v) ? v : []).filter(str).slice(0, 20)])) : {};
       res.json(mt4.hello({ instance: b.instance, login: String(b.login), server: b.server, company: str(b.company) ? b.company : null, name: null, currency: str(b.currency) ? b.currency : null,
         equity: num(b.equity), balance: num(b.balance), freeMargin: num(b.freeMargin), leverage: num(b.leverage), tradeAllowed: bool(b.tradeAllowed), expertEnabled: bool(b.expertEnabled),
-        terminalTradeAllowed: bool(b.terminalTradeAllowed), connected: bool(b.connected), liveInput: bool(b.liveInput), eaVersion: str(b.eaVersion) ? b.eaVersion : null, specs: S, search }));
+        terminalTradeAllowed: bool(b.terminalTradeAllowed), connected: bool(b.connected), liveInput: bool(b.liveInput), eaVersion: str(b.eaVersion) ? b.eaVersion : null, specs: S, search,
+        // EA 1.05+: every open order in the account (ours or not), for the limit of 10 open at once
+        openOrders: Number.isInteger(b.openOrders) && b.openOrders >= 0 ? b.openOrders : null,
+        positions: (Array.isArray(b.positions) ? b.positions : []).slice(0, 50).filter(x => x && str(x.symbol)).map(x => ({ symbol: x.symbol, type: str(x.type) ? x.type : null, lots: num(x.lots), magic: num(x.magic) })) }));
     });
     ea.post('/next', (req, res) => res.json(mt4.next({ instance: req.body?.instance, login: req.body?.login != null ? String(req.body.login) : null, server: req.body?.server })));
     ea.post('/submitting', (req, res) => { const r = mt4.submitting({ ticketId: String(req.body?.ticketId || ''), instance: req.body?.instance }); res.status(r.ok ? 200 : 409).json(r); });
@@ -234,6 +238,13 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
     if (origin === 'scan' && brain !== 'rules' && budget().left <= 0) return res.status(429).json({ error: `Today's budget of ${budget().aiPerDay} AI debates from the scanner is used up. Rules debates are still free.`, budget: budget() });
     // The brief is used as given (not trimmed): the frontend's "Run again"
     // appends a space to get a fresh, but still reproducible, round.
+    let c; try { c = await runRound({ brief, mode, brain, origin, lang, member: req.who?.member?.name || null }); } catch (e) { if (e.status) return res.status(e.status).json({ error: e.message }); throw e; }
+    if (idempotencyKey) store.keyRound(idempotencyKey, c.id);
+    const { id, createdAt } = c;
+    res.status(201).json({ id, createdAt, lang: 'en', ...(await toLang(c, lang)) });
+  }));
+  // one round, made and saved: the room's POST /rounds and the auto-trader (Rules brain) both go through here
+  async function runRound({ brief, mode = 'trader', brain = 'rules', origin = null, lang = 'en', member = null }) {
     // desks with a good track record get a bigger vote (null until enough calls are graded)
     // tickets approved in the last 90 days, so the Risk desk can see what the book already holds
     const since = new Date(Date.now() - 90 * 864e5).toISOString();
@@ -248,14 +259,13 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
       c.vote.calibration = band ? { band: band.band, n: band.calibration.n, hitRate: band.calibration.hitRate, minPerBand: cb.minPerBand, testN: band.test.n, testHitRate: band.test.hitRate, interval: band.test.interval } : null; }
     // nothing half made is saved: every field the room, the log and the grading read must be there
     const gap = roundGaps(c);
-    if (gap.length) { console.error('[rounds] not saved, incomplete:', gap.join(', ')); return res.status(500).json({ error: `The round came back incomplete (${gap.join(', ')}); nothing was saved` }); }
+    if (gap.length) { console.error('[rounds] not saved, incomplete:', gap.join(', ')); throw Object.assign(new Error(`The round came back incomplete (${gap.join(', ')}); nothing was saved`), { status: 500 }); }
     const { id, createdAt } = store.saveRound(c);
-    if (idempotencyKey) store.keyRound(idempotencyKey, id);
     if (origin === 'scan') store.logScanDebate(id, c.tk || null, brain);
     // the prediction log: this decision, its inputs and its outputs, once and for good (with the version that made it)
-    store.logPrediction(id, entryFor(c, { brain, lang, version: VERSION.commit, member: req.who?.member?.name || null }));
-    res.status(201).json({ id, createdAt, lang: 'en', ...(await toLang(c, lang)) });
-  }));
+    store.logPrediction(id, entryFor(c, { brain, lang, version: VERSION.commit, member }));
+    return Object.assign(c, { id, createdAt });
+  }
 
   api.get('/rounds', (req, res) => {
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
@@ -313,11 +323,15 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
     const fx = await market.fx('ILS', 'USD').catch(() => null); if (fx?.rate > 0) ilsCache = { at: Date.now(), fx }; return fx; };
   // the account that would trade the idea: the Colmex MT4 terminal's equity and specs, the mapped symbols, the commission;
   // re-applied on every answer (the terminal and the clock move), plus the cost estimate of an AI review of this scan
+  // the hourly watchdog's last report (scripts/watchdog.mjs writes data/watchdog.json): shown in the room, never trusted for orders
+  const watchdogNow = () => { try { return JSON.parse(readFileSync(process.env.WATCHDOG_FILE || 'data/watchdog.json', 'utf8')); } catch { return null; } };
   const forAccount = (out, ilsUsd) => {
     const o = { ...out, candidates: out.candidates.map(k => ({ ...k })) };
     enrich(o, { ...accountArgs(store), ilsUsd });
     o.alerts = alertsFrom(o);
-    o.review = { ...reviewEstimate(o), ready: !!(reviewAsk || claudeAi.ready()), perDay: REVIEW.perDay, left: Math.max(0, REVIEW.perDay - store.scanReviewsSince(today())) };
+    o.review = { ...reviewEstimate(o), ready: !!(reviewAsk || claudeAi.ready()), perDay: REVIEW.perDay, left: Math.max(0, REVIEW.perDay - store.scanReviewsSince(today())),
+      spentToday: +store.scanReviewSpendSince(today()).toFixed(4), capUsd: AUTO.aiUsdPerDay.value };
+    if (mt4) o.auto = { ...autoStatus(store, mt4), watchdog: watchdogNow() };
     return o;
   };
   const budget = () => { const s = settingsOf(), used = store.scanDebatesSince(today()); return { aiPerDay: s.aiPerDay, usedToday: used, left: Math.max(0, s.aiPerDay - used), topN: s.topN, note: 'An AI debate is a paid model call, so it runs only when you click, on the top names, up to this many a day. Rules debates are free and not counted.' }; };
@@ -368,7 +382,9 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
     if (!last || Date.now() - last.at > 15 * 60e3) return no(409, 'Scan the list again first: the review reads a scan at most 15 minutes old.');
     const left = REVIEW.perDay - store.scanReviewsSince(today());
     if (left <= 0) return no(429, `Today's ${REVIEW.perDay} AI reviews are used up.`);
-    const out = forAccount(last.out, (await ilsUsdNow())?.rate ?? null);
+    const out = forAccount(last.out, (await ilsUsdNow())?.rate ?? null), spent = store.scanReviewSpendSince(today());
+    // the owner's cap on paid AI calls, shared with the auto-trader's reviews
+    if (spent + out.review.usd > AUTO.aiUsdPerDay.value) return no(429, `Today's AI budget is $${AUTO.aiUsdPerDay.value}: $${spent.toFixed(2)} spent, and this review would cost about $${out.review.usd}.`);
     let review; try { review = await reviewScan(out, { ask, model: REVIEW_MODEL }); } catch (e) { return no(502, claudeAi.describe ? claudeAi.describe(e) : e.message); }
     console.warn(`[scan review] ok: ${uid}, ${review.picks?.length ?? 0} picks, $${review.usd ?? '?'}`);
     const id = logReview(store, review, out, { who: who(req) });
@@ -421,6 +437,11 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
     const fx = await mt4Fx(r);
     try { res.status(201).json(mt4.approve(r, { previewId: b.previewId, previewHash: b.previewHash, who: who(req), fx })); } catch (e) { res.status(e.status || 500).json({ error: e.message, ...(e.preview ? { preview: e.preview } : {}) }); }
   });
+  // the auto-trader (server/engine/autotrade.js): run by the clock after each open scan (server/index.js), never by the room
+  const askNow = () => reviewAsk || (claudeAi.ready() ? claudeAi.ask : null);
+  app.locals.autoRun = scanned => autoRun(scanned, { store, mt4, ask: askNow(), fxFor: r => mt4Fx(r),
+    runRound: brief => runRound({ brief, mode: 'trader', brain: 'rules', member: 'auto' }) });
+  api.get('/mt4/auto', mt4On, (req, res) => res.json({ ...autoStatus(store, mt4), watchdog: watchdogNow() }));
   api.get('/mt4/tickets/:id', mt4On, (req, res) => { const s = /^[0-9a-f]{12}$/.test(req.params.id) ? mt4.status(req.params.id) : null; s ? res.json(s) : res.status(404).json({ error: 'No such ticket' }); });
   api.post('/mt4/kill', mt4On, (req, res) => {
     if (req.body?.on !== true) return res.status(400).json({ error: 'The kill switch is turned off in the server\'s terminal only (npm run mt4 -- kill off)' });

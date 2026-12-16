@@ -236,7 +236,7 @@
     'Fit unknown': 'התאמה לא ידועה', 'Colmex costs': 'עלויות קולמקס', 'After the open': 'אחרי הפתיחה', 'valid': 'עדיין בתוקף', 'late': 'מאוחר', 'missed': 'הוחמץ', 'invalidated': 'בוטל',
     'before the open': 'לפני הפתיחה', 'wait': 'ממתין', 'debate': 'לדיון', 'skip': 'לדלג', 'trap': 'מלכודת', 'AI review': 'סקירת AI', 'No name for a debate today.': 'אין היום מניה לדיון.',
     'Its record': 'הרקורד שלו', 'AI review: Claude is not set up on the server.': 'סקירת AI: Claude לא מוגדר בשרת.', 'AI review with Sonnet 5.5': 'סקירת AI עם Sonnet 5.5', 'about': 'בערך', 'names': 'מניות',
-    'Reviews left today': 'סקירות שנשארו היום', 'Run a paid AI review?': 'להריץ סקירת AI בתשלום?', 'Reviewing': 'סוקר', 'AI review failed': 'סקירת ה-AI נכשלה',
+    'Reviews left today': 'סקירות שנשארו היום', 'Run a paid AI review?': 'להריץ סקירת AI בתשלום?', 'Reviewing': 'סוקר', 'AI review failed': 'סקירת ה-AI נכשלה', 'Auto-trading': 'מסחר אוטומטי', 'on': 'פועל', 'off': 'כבוי', 'today': 'היום', 'open in MT4': 'פתוחות ב-MT4', 'risk': 'סיכון', 'Watchdog': 'כלב שמירה', 'all good': 'הכול תקין',
     'Scan the list': 'סרוק את הרשימה', 'Scanning the list': 'סורק את הרשימה', 'Prices, liquidity, earnings dates and headlines. No AI.': 'מחירים, נזילות, מועדי דוחות וכותרות. בלי AI.',
     'Scanner unavailable': 'הסורק לא זמין', 'Measured': 'נמדד', 'Unverified': 'לא מאומת', 'Watch list': 'רשימת מעקב', 'Watch': 'למעקב', 'Remove from watch list': 'הסר מרשימת המעקב',
     'Added to the watch list': 'נוסף לרשימת המעקב', 'Removed from the watch list': 'הוסר מרשימת המעקב', 'Nothing unusual found today.': 'לא נמצא היום דבר חריג.',

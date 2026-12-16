@@ -128,6 +128,7 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
     const w = Object.entries(wantNow()).sort((a, b) => b[1] - a[1]).map(([s]) => s);
     return [...new Set([...open.map(t => t.order.symbol), ...w, ...Object.values(S.map())])].slice(0, 300);
   };
+  const riskOf = r => (r > 0 ? Math.min(r, S.risk()) : S.risk());
   const status = ticketId => {
     const t = store.mt4Ticket(ticketId); if (!t) return null;
     const ev = store.mt4Events(ticketId), has = k => ev.find(e => e.kind === k), res = has('result'), rec = ev.filter(e => e.kind === 'reconciled').at(-1), fill = ev.filter(e => e.kind === 'fill').at(-1);
@@ -152,12 +153,13 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
     settings: () => ({ live: S.live(), liveSince: store.setting('mt4.live') || null, kill: S.kill(), allowlist: S.allow(), symbols: S.map(), riskPct: S.risk() }),
     terminal: () => store.setting('mt4.terminal') || null,
     /** The preview of a round's order (never executable). */
-    preview(round, { fx = null } = {}) {
+    preview(round, { fx = null, riskPct = null } = {}) {
       // any ticker the room trades: one not yet mapped is searched in the terminal on the EA's next report (the owner confirms the match)
       if (round?.tk && !S.map()[round.tk] && /^[A-Z0-9]{1,12}$/.test(round.tk.replace(/\.TA$/, ''))) store.setSetting('mt4.search', [...new Set([...(store.setting('mt4.search') || []), round.tk.replace(/\.TA$/, '')])].slice(-20));
       const sym = round?.tk ? S.map()[round.tk] : null, w = wantNow(), fresh = sym && !(sym in w);
       if (sym) store.setSetting('mt4.want', { ...w, [sym]: w[sym] && !fresh ? w[sym] : now() });
-      const p = previewOrder({ round, terminal: store.setting('mt4.terminal'), symbolMap: S.map(), allowlist: S.allow(), riskPct: S.risk(), live: S.live(), kill: S.kill(), magic, now: now(), fx });
+      // riskPct: a lower risk than the owner's setting (the auto-trader's 0.5%); never a higher one
+      const p = previewOrder({ round, terminal: store.setting('mt4.terminal'), symbolMap: S.map(), allowlist: S.allow(), riskPct: riskOf(riskPct), live: S.live(), kill: S.kill(), magic, now: now(), fx });
       const id = randomBytes(8).toString('hex');
       store.mt4Preview({ id, roundId: round.id, at: new Date(now()).toISOString(), hash: p.hash || null, ok: p.ok, body: p });
       // a symbol asked for just now is reported on the EA's next poll (about 5 s): the room previews again by itself
@@ -165,13 +167,13 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
       return { id, previewOnly: !S.live(), retry, ...p };
     },
     /** One person approves one previewed order: every check again, the same values or a refusal; then a signed ticket. */
-    approve(round, { previewId, previewHash, who, fx = null }) {
+    approve(round, { previewId, previewHash, who, fx = null, riskPct = null }) {
       const pv = store.mt4PreviewRow(previewId);
       if (!pv || pv.roundId !== round.id) throw Object.assign(new Error('Unknown preview for this round: preview again.'), { status: 404 });
       if (!S.live()) throw Object.assign(new Error('Live execution is off: previews only. The owner turns it on in the server\'s terminal after confirming the broker\'s approval.'), { status: 403 });
       if (S.kill()) throw Object.assign(new Error('The kill switch is on: no new orders.'), { status: 423 });
       if (!pv.ok || pv.hash !== previewHash) throw Object.assign(new Error('This preview cannot be approved: it was blocked, or the values you saw are not the ones previewed.'), { status: 409 });
-      const fresh = previewOrder({ round, terminal: store.setting('mt4.terminal'), symbolMap: S.map(), allowlist: S.allow(), riskPct: S.risk(), live: true, kill: false, magic, now: now(), fx });
+      const fresh = previewOrder({ round, terminal: store.setting('mt4.terminal'), symbolMap: S.map(), allowlist: S.allow(), riskPct: riskOf(riskPct), live: true, kill: false, magic, now: now(), fx });
       if (!fresh.ok) throw Object.assign(new Error(`Not approved: ${fresh.blocked.join(' ')}`), { status: 409 });
       if (fresh.hash !== pv.hash) throw Object.assign(new Error('The order changed since the preview (size, levels, symbol or account): review the new preview and approve that one.'), { status: 409, preview: fresh });
       const id = randomBytes(6).toString('hex'), expires = Math.floor(now() / 1000) + T('ticketTtlSec');

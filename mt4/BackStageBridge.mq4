@@ -19,7 +19,7 @@
 //| Advisors > "Allow WebRequest for listed URL".                    |
 //+------------------------------------------------------------------+
 #property copyright "BackStage"
-#property version   "1.04"
+#property version   "1.05"
 #property strict
 
 input string BackStageUrl    = "https://your-backstage-host/api/mt4/ea"; // the EA endpoint (https only)
@@ -177,6 +177,14 @@ bool FindOrder(string id, int &ticket, int &type, double &price, double &lots) {
 string Outcome(int type) { return (type == OP_BUY || type == OP_SELL) ? "filled" : "placed"; }
 string TypeName(int type) { string n[] = {"BUY", "SELL", "BUYLIMIT", "SELLLIMIT", "BUYSTOP", "SELLSTOP"}; return type >= 0 && type < 6 ? n[type] : "OTHER"; }
 
+//--- every open order in the account (ours or not), for the server's limit of 10 open at once (EA 1.05) ----------------
+string Positions() {
+   string s = ""; int n = 0;
+   for(int i = OrdersTotal() - 1; i >= 0 && n < 50; i--)
+      if(OrderSelect(i, SELECT_BY_POS, MODE_TRADES)) { s += (s == "" ? "" : ",") + "{\"symbol\":" + Q(OrderSymbol()) + ",\"type\":" + Q(TypeName(OrderType())) + ",\"lots\":" + D(OrderLots(), 4) + ",\"magic\":" + IntegerToString(OrderMagicNumber()) + "}"; n++; }
+   return "[" + s + "]";
+}
+
 //--- 1. hello -----------------------------------------------------------------------------------------------------------
 string TradeMode(string s) {
    long m = SymbolInfoInteger(s, SYMBOL_TRADE_MODE);
@@ -228,7 +236,7 @@ bool Hello() {
       + ",\"currency\":" + Q(AccountCurrency()) + ",\"equity\":" + D(AccountEquity(), 2) + ",\"balance\":" + D(AccountBalance(), 2) + ",\"freeMargin\":" + D(AccountFreeMargin(), 2)
       + ",\"leverage\":" + IntegerToString(AccountLeverage()) + ",\"tradeAllowed\":" + B(AccountInfoInteger(ACCOUNT_TRADE_ALLOWED) != 0)
       + ",\"expertEnabled\":" + B(AccountInfoInteger(ACCOUNT_TRADE_EXPERT) != 0) + ",\"terminalTradeAllowed\":" + B(TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) != 0)
-      + ",\"connected\":" + B(IsConnected()) + ",\"liveInput\":" + B(LiveTrading) + ",\"eaVersion\":\"1.04\",\"specs\":{" + specs + "},\"search\":{" + search + "}}";
+      + ",\"connected\":" + B(IsConnected()) + ",\"liveInput\":" + B(LiveTrading) + ",\"eaVersion\":\"1.05\",\"openOrders\":" + IntegerToString(OrdersTotal()) + ",\"positions\":" + Positions() + ",\"specs\":{" + specs + "},\"search\":{" + search + "}}";
    string resp;
    if(Post("/hello", body, resp) != 200) return false;
    JsonStrings(resp, "wanted", g_wanted);

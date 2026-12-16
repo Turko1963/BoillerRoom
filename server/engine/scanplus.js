@@ -128,7 +128,7 @@ export async function openScan({ store, market, scan, universe, settings, ilsUsd
     const prev = (store.setting('scan.alerts')?.items || []).filter(x => now - x.at < KEEP_MS);
     store.setSetting('scan.alerts', { at: now, items: [...prev, ...found] });
     store.setSetting('scan.openDone', { ...(store.setting('scan.openDone') || {}), [m]: day });
-    ran.push({ market: m, names: symbols.length, alerts: found.length });
+    ran.push({ market: m, names: symbols.length, alerts: found.length, out, found });
   }
   return ran;
 }

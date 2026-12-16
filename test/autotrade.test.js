@@ -1,0 +1,88 @@
+// The auto-trader's limits and flow (fake bridge, fake model, fake debate), and the watchdog's verdict. No network.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { gate, notionalOf, pickNames, autoRun, autoStatus, AUTO } from '../server/engine/autotrade.js';
+import { assess, prune } from '../server/engine/watchdog.js';
+
+const NOW = Date.parse('2026-12-16T08:30:00Z');
+const memStore = (init = {}) => { const S = { ...init }, reviews = [];
+  return { S, reviews, setting: k => S[k] ?? null, setSetting: (k, v) => { S[k] = v; }, scanReviewSpendSince: () => reviews.reduce((t, r) => t + r.usd, 0),
+    saveScanReview: (r, picks) => { reviews.push({ ...r, picks }); return reviews.length; } }; };
+const term = (o = {}) => ({ equity: 1500, currency: 'USD', openOrders: 2, positions: [], seenAt: new Date(NOW).toISOString(), ...o });
+
+test('gate: every limit blocks, and EA 1.04 (no open count) blocks', () => {
+  const ok = gate({ auto: { on: true }, live: true, kill: false, terminal: term(), day: { equity: 1500, trades: [] } });
+  assert.equal(ok.ok, true);
+  assert.match(gate({ auto: { on: false }, live: true, terminal: term(), day: {} }).why.join(), /off/);
+  assert.match(gate({ auto: { on: true }, live: true, terminal: term({ openOrders: undefined }), day: {} }).why.join(), /EA 1.05/);
+  assert.match(gate({ auto: { on: true }, live: true, terminal: term({ openOrders: 9 }), day: {}, inflight: 1 }).why.join(), /limit is 10/);
+  assert.equal(gate({ auto: { on: true }, live: true, terminal: term({ openOrders: 9 }), day: {} }).ok, true);
+  assert.match(gate({ auto: { on: true }, live: true, terminal: term(), day: { trades: [1, 2, 3] } }).why.join(), /limit is 3/);
+  assert.match(gate({ auto: { on: true }, live: true, terminal: term({ equity: 1469 }), day: { equity: 1500, trades: [] } }).why.join(), /under today's first reading/);
+  assert.match(gate({ auto: { on: true }, live: true, kill: true, terminal: term(), day: {} }).why.join(), /kill/);
+  assert.match(gate({ auto: { on: true }, live: false, terminal: term(), day: {} }).why.join(), /Live/);
+});
+
+test('notional: risk over the stop distance; names need the AI review\'s "debate"', () => {
+  assert.equal(notionalOf({ planLevels: { entry: 100, stop: 96 }, risk: { atStop: 7.5 } }), 187.5);
+  assert.equal(notionalOf({ planLevels: { entry: 100, stop: 100 }, risk: { atStop: 1 } }), null);
+  const alerts = [{ symbol: 'A' }, { symbol: 'B' }, { symbol: 'C' }];
+  assert.deepEqual(pickNames(alerts, { picks: [{ symbol: 'B', verdict: 'debate' }, { symbol: 'A', verdict: 'skip' }] }).map(a => a.symbol), ['B']);
+});
+
+// a bridge that previews at the given risk and records approvals
+const fakeBridge = (store, { term: t = term(), stopPct = 4, block = null } = {}) => { const approved = [];
+  return { approved, settings: () => ({ live: true, kill: false }), terminal: () => t,
+    preview: (round, { riskPct }) => block ? { ok: false, blocked: [block] } : { ok: true, id: 'p' + round.id, hash: 'h', account: { equity: t.equity, currency: 'USD' }, planLevels: { entry: 100, stop: 100 - stopPct }, risk: { atStop: +(t.equity * riskPct / 100).toFixed(2), currency: 'USD' }, riskPct },
+    approve: (round, o) => { approved.push({ round: round.id, ...o }); return { ticketId: 't' + round.id, order: { side: 'BUY', lots: '2', symbol: round.tk + '#', sl: '96', tp: '108' } }; } }; };
+const out = { candidates: [{ symbol: 'AAA.TA', price: 100, market: 'TASE' }, { symbol: 'BBB.TA', price: 50, market: 'TASE' }], universe: { id: 'colmex' } };
+const alerts = [{ symbol: 'AAA.TA', colmex: 'AAA#', side: 'long' }, { symbol: 'BBB.TA', colmex: 'BBB#', side: 'long' }];
+const ask = async () => ({ data: { summary: 's', picks: [{ symbol: 'AAA.TA', verdict: 'debate', why: 'w', trap: '' }, { symbol: 'BBB.TA', verdict: 'skip', why: 'w', trap: '' }] }, model: 'claude-sonnet-5-5', usage: { input: 3000, output: 800 } });
+const runRound = async brief => { const tk = brief.split(' ')[1]; return { id: 'r' + tk, tk, tradePlan: { side: 'buy' } }; };
+
+test('autoRun: off does nothing; on sends only the AI-picked name, at 0.5% risk, approved by auto', async () => {
+  const off = memStore(), b0 = fakeBridge(off);
+  await autoRun({ market: 'TASE', out, alerts }, { store: off, mt4: b0, ask, runRound, now: NOW, log: () => {} });
+  assert.equal(b0.approved.length, 0);
+  const st = memStore({ auto: { on: true } }), b = fakeBridge(st);
+  const done = await autoRun({ market: 'TASE', out, alerts }, { store: st, mt4: b, ask, runRound, now: NOW, log: () => {} });
+  assert.equal(b.approved.length, 1); assert.equal(b.approved[0].round, 'rAAA.TA'); assert.equal(b.approved[0].riskPct, AUTO.riskPct.value); assert.match(b.approved[0].who, /^auto/);
+  assert.equal(st.S['auto.day'].trades.length, 1); assert.equal(st.reviews.length, 1); assert.equal(st.reviews[0].who, 'auto');
+  assert.ok(done.some(e => /sent: BUY/.test(e.what)));
+  // the same name again the same day: skipped
+  const again = fakeBridge(st);
+  await autoRun({ market: 'TASE', out, alerts }, { store: st, mt4: again, ask, runRound, now: NOW + 60e3, log: () => {} });
+  assert.equal(again.approved.length, 0);
+});
+
+test('autoRun: no order over the AI budget, without Claude, on a debate that disagrees, or on a big order', async () => {
+  const rich = memStore({ auto: { on: true } }); rich.reviews.push({ usd: 0.999 });
+  const b1 = fakeBridge(rich); await autoRun({ market: 'TASE', out, alerts }, { store: rich, mt4: b1, ask, runRound, now: NOW, log: () => {} });
+  assert.equal(b1.approved.length, 0); assert.match(rich.S['auto.log'].at(-1).what, /AI review would cost/);
+  const s2 = memStore({ auto: { on: true } }), b2 = fakeBridge(s2); await autoRun({ market: 'TASE', out, alerts }, { store: s2, mt4: b2, ask: null, runRound, now: NOW, log: () => {} });
+  assert.equal(b2.approved.length, 0);
+  const s3 = memStore({ auto: { on: true } }), b3 = fakeBridge(s3);
+  await autoRun({ market: 'TASE', out, alerts }, { store: s3, mt4: b3, ask, runRound: async () => ({ id: 'x', tradePlan: { side: 'sell' }, direction: 'Short' }), now: NOW, log: () => {} });
+  assert.equal(b3.approved.length, 0);
+  // a 1% stop at 0.5% risk is a 50% of equity order: over the 20% cap
+  const s4 = memStore({ auto: { on: true } }), b4 = fakeBridge(s4, { stopPct: 1 });
+  await autoRun({ market: 'TASE', out, alerts }, { store: s4, mt4: b4, ask, runRound, now: NOW, log: () => {} });
+  assert.equal(b4.approved.length, 0); assert.match(s4.S['auto.log'].at(-1).what, /over 20% of equity/);
+  // 10 open already: stops before the AI call
+  const s5 = memStore({ auto: { on: true } }), b5 = fakeBridge(s5, { term: term({ openOrders: 10 }) });
+  await autoRun({ market: 'TASE', out, alerts }, { store: s5, mt4: b5, ask, runRound, now: NOW, log: () => {} });
+  assert.equal(b5.approved.length, 0); assert.equal(s5.reviews.length, 0);
+  const st = autoStatus(s5, b5, NOW); assert.equal(st.on, true); assert.equal(st.limits.maxOpen, 10); assert.equal(st.gate.ok, false);
+});
+
+test('watchdog: restarts what is down (never a running tunnel), flags a silent EA, prunes backups', () => {
+  const base = { now: NOW, pm2: [{ name: 'boiler-room', status: 'online' }, { name: 'tunnel', status: 'online' }], app: { status: 401 }, tunnel: { url: 'https://x.trycloudflare.com', status: 401 },
+    terminal: { seenAt: new Date(NOW - 10e3).toISOString(), connected: true, terminalTradeAllowed: true, eaVersion: '1.05', openOrders: 1 }, mt4: { live: true }, auto: { on: true }, diskMb: 5000, backup: { file: 'f', mb: 1 } };
+  const good = assess(base); assert.equal(good.ok, true); assert.deepEqual(good.actions, []);
+  const bad = assess({ ...base, app: null, tunnel: { url: base.tunnel.url, status: null }, terminal: { ...base.terminal, seenAt: new Date(NOW - 900e3).toISOString() } });
+  assert.equal(bad.ok, false); assert.deepEqual(bad.actions, [{ restart: 'boiler-room' }]); assert.ok(bad.problems.some(p => /EA reporting/.test(p)));
+  assert.deepEqual(assess({ ...base, pm2: [{ name: 'boiler-room', status: 'online' }, { name: 'tunnel', status: 'stopped' }] }).actions, [{ restart: 'tunnel' }]);
+  const names = Array.from({ length: 30 * 24 }, (_, i) => { const d = new Date(NOW - i * 3600e3); return `boilerroom-${d.toISOString().slice(0, 10)}-${String(d.getUTCHours()).padStart(2, '0')}.db`; });
+  const gone = new Set(prune(names, NOW)), kept = names.filter(n => !gone.has(n));
+  assert.ok(kept.length >= 24 && kept.length <= 24 + 15); assert.ok(kept.includes(names[0]));
+});
