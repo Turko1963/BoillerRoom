@@ -52,6 +52,9 @@ let mt4 = null;
 if (process.env.MT4_BRIDGE === 'on') {
   if (!process.env.MT4_EA_TOKEN || !process.env.MT4_TICKET_KEY) console.warn('[mt4] MT4_BRIDGE=on but MT4_EA_TOKEN or MT4_TICKET_KEY is missing: the bridge stays off (npm run mt4 -- keys)');
   else { const { createMt4Bridge } = await import('./broker/mt4.js'); mt4 = createMt4Bridge({ store, secrets: { eaToken: process.env.MT4_EA_TOKEN, ticketKey: process.env.MT4_TICKET_KEY } });
+    { const { applyOwnerDecisions } = await import('./engine/autotrade.js'), { readFileSync } = await import('node:fs');
+      const ids = applyOwnerDecisions(store, JSON.parse(readFileSync(new URL('./engine/owner-decisions.json', import.meta.url), 'utf8')), { equity: store.setting('mt4.terminal')?.equity ?? null });
+      if (ids.length) console.log(`[auto] owner decision applied: ${ids.join(', ')}; automatic trading ${store.setting('auto')?.on ? 'ON' : 'off'}`); }
     console.log(`[mt4] bridge on; live execution ${store.setting('mt4.live')?.on ? 'ON' : 'off'}; kill switch ${store.setting('mt4.kill')?.on ? 'ON' : 'off'}`); }
 }
 const app = createApp({ store, market, broker, mt4 });

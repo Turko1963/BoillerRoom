@@ -1,7 +1,7 @@
 // The auto-trader's limits and flow (fake bridge, fake model, fake debate), and the watchdog's verdict. No network.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { gate, notionalOf, pickNames, autoRun, autoStatus, trialReport, AUTO } from '../server/engine/autotrade.js';
+import { gate, notionalOf, pickNames, autoRun, autoStatus, trialReport, applyOwnerDecisions, AUTO } from '../server/engine/autotrade.js';
 import { assess, prune } from '../server/engine/watchdog.js';
 
 const NOW = Date.parse('2026-12-16T08:30:00Z');
@@ -92,7 +92,7 @@ test('trial: equity once a day, closed trades once each, only ours counted, a ve
   const store = openStore(':memory:');
   try {
     assert.equal(trialReport(store, null).started, false);
-    store.setSetting('auto.trial', { start: new Date(NOW).toISOString(), equity: 1500, days: 91 });
+    store.setSetting('auto.trial', { start: new Date(NOW).toISOString(), equity: 1500 });
     assert.equal(store.mt4Equity({ date: '2026-12-16', at: 'x', equity: 1500, balance: 1500 }), true);
     assert.equal(store.mt4Equity({ date: '2026-12-16', at: 'y', equity: 1490, balance: 1500 }), false, 'the day\'s first reading only');
     const t = Math.floor(NOW / 1000) + 3600, mk = (ticket, profit, magic = 20261212) => ({ ticket, seenAt: 'x', symbol: 'LEUMI#', type: 'BUY', lots: 10, magic, closeTime: t, profit, swap: 0, commission: -1 });
@@ -101,5 +101,17 @@ test('trial: equity once a day, closed trades once each, only ours counted, a ve
     const r = trialReport(store, mt4, NOW + 2 * 864e5);
     assert.equal(r.day, 3); assert.equal(r.closed.n, 2); assert.equal(r.closed.wins, 1); assert.equal(r.closed.net, 3); assert.equal(r.open, 1);
     assert.equal(r.equity.changePct, 0.33); assert.match(r.verdict, /Too early/);
+  } finally { store.close(); }
+});
+
+test('owner decision from the repository: applied once, so a later off sticks', async () => {
+  const { openStore } = await import('../server/store/db.js');
+  const store = openStore(':memory:');
+  try {
+    const D = [{ id: 'x1', on: true, by: 'Claude session', decision: 'run it' }];
+    assert.deepEqual(applyOwnerDecisions(store, D, { equity: 1497 }), ['x1']);
+    assert.equal(store.setting('auto').on, true); assert.equal(store.setting('auto.trial').equity, 1497);
+    store.setSetting('auto', { on: false, by: 'room' });
+    assert.deepEqual(applyOwnerDecisions(store, D), []); assert.equal(store.setting('auto').on, false);
   } finally { store.close(); }
 });

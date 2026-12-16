@@ -147,9 +147,9 @@ at most 10 open orders in MT4, 3 new orders a day, no new order after a 2% loss 
   app, the tunnel, the EA and the disk, backs up the database to `data/backups` (24 hourly, 14 daily), and writes
   `data/watchdog.json`, which the room shows under the Colmex account line.
 
-## The 3-month trial
+## The running record (no end date)
 
-From the first time automatic trading is turned on (setting `auto.trial`, 91 days), the server keeps the account's first equity
+From the first time automatic trading is turned on (setting `auto.trial`, no end date: the owner decides when to stop), the server keeps the account's first equity
 reading each day (`mt4_equity`) and every closed BackStage trade the EA reports (`mt4_closed`, EA 1.06: the last 100 days of
 history with BackStage's magic number), both append-only. `GET /api/mt4/trial` and the room's line under the Colmex account show
 the day, equity then and now, closed trades (wins, net after swap and commission), open positions and the AI spend. A verdict

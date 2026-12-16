@@ -458,7 +458,7 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
       const acct = String(req.body?.account || ''), allow = mt4.settings().allowlist || [];
       if (!allow.some(a => String(a.login) === acct)) return res.status(400).json({ error: 'Type the MT4 account number to confirm' });
     }
-    if (on && !store.setting('auto.trial')) store.setSetting('auto.trial', { start: new Date().toISOString(), equity: mt4.terminal()?.equity ?? null, days: 91 });
+    if (on && !store.setting('auto.trial')) store.setSetting('auto.trial', { start: new Date().toISOString(), equity: mt4.terminal()?.equity ?? null });
     store.setSetting('auto', { on, at: new Date().toISOString(), by: `${who(req)} (room)`, ...(on ? { decision: 'turned on in the room after typing the account number', account: String(req.body.account) } : {}) });
     console.warn(`[auto] turned ${on ? 'ON' : 'off'} in the room by ${who(req)}`);
     res.json({ ...autoStatus(store, mt4), watchdog: watchdogNow(), trial: trialReport(store, mt4) });

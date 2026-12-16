@@ -114,19 +114,20 @@ export function autoStatus(store, mt4, now = Date.now()) {
 }
 
 /**
- * The 3-month trial: from the day automatic trading was first turned on (setting auto.trial), the account's daily equity,
+ * The running record: from the day automatic trading was first turned on (setting auto.trial), with no end date (the owner
+ * decides when to stop), the account's daily equity,
  * BackStage's closed trades (the EA's magic number, EA 1.06), its open positions, and the AI spend. A verdict only after
  * 20 closed trades: before that, any number is luck as much as skill.
  */
 export function trialReport(store, mt4, now = Date.now()) {
   const tr = store.setting('auto.trial'), term = mt4?.terminal?.() || null, magic = mt4?.magic ?? 20261212;
-  if (!tr) return { started: false, why: 'The trial starts when automatic trading is first turned on.' };
+  if (!tr) return { started: false, why: 'The record starts when automatic trading is first turned on.' };
   const start = Date.parse(tr.start), day = Math.floor((now - start) / 864e5) + 1;
   const closed = store.mt4ClosedSince(Math.floor(start / 1000)).filter(c => c.magic === magic), net = c => (c.profit || 0) + (c.swap || 0) + (c.commission || 0);
   const nets = closed.map(net), wins = nets.filter(v => v > 0).length, sum = nets.reduce((t, v) => t + v, 0);
   const eqStart = tr.equity ?? store.mt4EquitySince(tr.start.slice(0, 10))[0]?.equity ?? null, eqNow = term?.equity ?? null;
   return {
-    started: true, start: tr.start, day: Math.min(day, tr.days || 91), days: tr.days || 91, ended: day > (tr.days || 91),
+    started: true, start: tr.start, day,
     equity: { start: eqStart, now: eqNow, changePct: eqStart > 0 && eqNow > 0 ? r2((eqNow / eqStart - 1) * 100) : null, note: 'Equity includes any deposit or withdrawal; the closed trades below do not.' },
     closed: { n: closed.length, wins, winRate: closed.length ? r2(wins / closed.length * 100) : null, net: r2(sum), avg: closed.length ? r2(sum / closed.length) : null,
       best: closed.length ? r2(Math.max(...nets)) : null, worst: closed.length ? r2(Math.min(...nets)) : null, currency: term?.currency || 'USD' },
@@ -136,4 +137,20 @@ export function trialReport(store, mt4, now = Date.now()) {
     trades: closed.slice(-20).map(c => ({ symbol: c.symbol, type: c.type, lots: c.lots, open: c.openPrice, close: c.closePrice, closedAt: c.closeTime ? new Date(c.closeTime * 1000).toISOString() : null, net: r2(net(c)) })),
     verdict: closed.length < 20 ? `Too early to judge: ${closed.length} closed trade(s); a verdict needs at least 20.` : sum > 0 ? `Net positive after ${closed.length} trades (${r2(sum)}), costs included.` : `Net negative after ${closed.length} trades (${r2(sum)}), costs included.`
   };
+}
+
+/**
+ * An owner's decision committed to the repository (server/engine/owner-decisions.json), applied once at start-up: each id
+ * is recorded in the setting auto.decisions and never applied again, so turning auto off later (room, terminal) sticks.
+ */
+export function applyOwnerDecisions(store, decisions, { equity = null, now = new Date().toISOString() } = {}) {
+  const done = store.setting('auto.decisions') || [], applied = [];
+  for (const d of decisions || []) {
+    if (!d?.id || done.includes(d.id) || typeof d.on !== 'boolean') continue;
+    if (d.on && !store.setting('auto.trial')) store.setSetting('auto.trial', { start: now, equity });
+    store.setSetting('auto', { on: d.on, at: now, by: `owner (${d.by || 'decision'})`, decision: String(d.decision || '').slice(0, 300) });
+    done.push(d.id); applied.push(d.id);
+  }
+  if (applied.length) store.setSetting('auto.decisions', done);
+  return applied;
 }
