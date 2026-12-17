@@ -447,7 +447,10 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
     const t = store.mt4Ticket(String(ticketId)); if (!t) throw new Error(`no ticket ${ticketId}`);
     const r = store.getRound(t.roundId); if (!r) throw new Error('round not found');
     if (!r.tradePlan) r.tradePlan = tradePlan(r);
-    const fx = await mt4Fx(r), riskPct = AUTO.riskPct.value, p = mt4.preview(r, { fx, riskPct });
+    const fx = await mt4Fx(r), riskPct = AUTO.riskPct.value;
+    // the first preview asks the EA for a fresh quote (it reports asked-for symbols within seconds): retry for up to a minute
+    let p = mt4.preview(r, { fx, riskPct });
+    for (let i = 0; i < 6 && !p.ok && (p.retry || (p.blocked || []).some(b => /quote .* old|no quote|not reported/i.test(b))); i++) { await new Promise(z => setTimeout(z, 10e3)); p = mt4.preview(r, { fx, riskPct }); }
     if (!p.ok) throw new Error(`blocked: ${(p.blocked || []).join(' ')}`);
     return mt4.approve(r, { previewId: p.id, previewHash: p.hash, who, fx, riskPct });
   };

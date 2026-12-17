@@ -10,5 +10,11 @@
     "resend": "cabb9a3d55dc",
     "by": "Claude session, 2026-12-17",
     "decision": "Owner, 2026-12-17: 'send the same order again now, I want to see it live' (LEUMI# BUY, rejected with error 131 at 08:04 UTC)."
+  },
+  {
+    "id": "resend-cabb9a3d55dc-2",
+    "resend": "cabb9a3d55dc",
+    "by": "Claude session, 2026-12-17",
+    "decision": "Owner, 2026-12-17: same resend again; the first was blocked by a stale quote right after the restart."
   }
 ]
