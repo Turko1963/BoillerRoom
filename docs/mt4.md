@@ -137,7 +137,7 @@ tab shows no new order.
 After each open (Tel Aviv and Wall Street), the server scans the Colmex list, asks Sonnet to review the flagged names (paid AI
 at most $1 a day), runs a Rules debate on each name the review puts up for a debate, and approves the order itself ("auto").
 The EA still checks and sends each ticket. Limits (in `server/engine/autotrade.js`, changed only in code): 0.5% risk per order,
-at most 10 open orders in MT4, 3 new orders a day, no new order after a 2% loss in the day, an order's value at most 20% of equity.
+at most 10 open orders in MT4, 3 new orders a day in each market (Tel Aviv, Wall Street), no new order after a 2% loss in the day, an order's value at most 20% of equity.
 
 - `npm run mt4 -- auto on "<decision>"`, `npm run mt4 -- auto off`, `npm run mt4 -- auto` (status and the latest decisions).
 - The kill switch and `live off` stop it like any order.

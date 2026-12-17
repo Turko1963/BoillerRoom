@@ -115,3 +115,11 @@ test('owner decision from the repository: applied once, so a later off sticks', 
     assert.deepEqual(applyOwnerDecisions(store, D), []); assert.equal(store.setting('auto').on, false);
   } finally { store.close(); }
 });
+
+test('the daily limit counts each market apart', () => {
+  const base = { auto: { on: true }, live: true, kill: false, terminal: { openOrders: 0, equity: 1000 } };
+  const day = { date: 'd', equity: 1000, trades: [1, 2, 3].map(i => ({ market: 'TASE', symbol: 'X' + i })) };
+  assert.equal(gate({ ...base, day, market: 'TASE' }).ok, false);
+  assert.equal(gate({ ...base, day, market: 'US' }).ok, true);
+  assert.equal(gate({ ...base, day: { ...day, trades: [{ symbol: 'old' }, ...day.trades.slice(1)] }, market: 'US' }).ok, true);
+});

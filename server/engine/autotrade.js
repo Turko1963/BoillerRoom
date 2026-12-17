@@ -9,7 +9,7 @@ import { estimate, reviewScan, logReview } from './scanreview.js';
 export const AUTO = {
   riskPct: { value: 0.5, why: 'Risk per automatic order: 0.5% of equity to the stop (half of a hand-approved order).' },
   maxOpen: { value: 10, why: 'At most 10 orders and positions open in MT4 at once (every one in the account, ours or not).' },
-  maxNewPerDay: { value: 3, why: 'At most 3 new automatic orders a day.' },
+  maxNewPerDay: { value: 3, why: 'At most 3 new automatic orders a day in each market (Tel Aviv and Wall Street apart).' },
   dayLossPct: { value: 2, why: 'No new order once equity is 2% under the day\'s first reading.' },
   maxNotionalPct: { value: 20, why: 'One order\'s value at most 20% of equity: small positions even when the stop is close.' },
   aiUsdPerDay: { value: 1, why: 'Paid AI calls (the scan reviews) at most $1 a day, at list prices, automatic and by click together.' }
@@ -22,7 +22,7 @@ export const dayOf = t => new Date(t).toISOString().slice(0, 10);
  * May a new automatic order go now? Pure. terminal: the EA's last report (openOrders from EA 1.05); day: { date, equity,
  * trades }; inflight: approved tickets with no broker answer yet. Every reason it may not is listed.
  */
-export function gate({ auto, live, kill, terminal, day, inflight = 0 }) {
+export function gate({ auto, live, kill, terminal, day, inflight = 0, market = null }) {
   const no = [];
   if (!auto?.on) no.push('Automatic trading is off (npm run mt4 -- auto on).');
   if (!live) no.push('Live execution is off.');
@@ -32,8 +32,10 @@ export function gate({ auto, live, kill, terminal, day, inflight = 0 }) {
   if (terminal && !Number.isFinite(open)) no.push('The EA does not report its open orders yet: install EA 1.05 (it counts them, for the limit of 10).');
   const n = (Number.isFinite(open) ? open : 0) + inflight;
   if (Number.isFinite(open) && n >= V('maxOpen')) no.push(`${n} orders and positions open or on their way: the limit is ${V('maxOpen')}.`);
-  const made = day?.trades?.length || 0;
-  if (made >= V('maxNewPerDay')) no.push(`${made} automatic orders today: the limit is ${V('maxNewPerDay')}.`);
+  // per market: an order counts for its own market (orders logged before markets were kept count for both)
+  const per = m => (day?.trades || []).filter(t => !t.market || t.market === m).length;
+  const made = market ? per(market) : Math.max(0, ...[...new Set((day?.trades || []).map(t => t.market).filter(Boolean)), null].map(m => m ? per(m) : (day?.trades || []).filter(t => !t.market).length));
+  if (made >= V('maxNewPerDay')) no.push(`${made} automatic orders today${market ? ' in ' + market : ''}: the limit is ${V('maxNewPerDay')} a market.`);
   const eq = terminal?.equity, start = day?.equity;
   if (eq > 0 && start > 0 && (eq / start - 1) * 100 <= -V('dayLossPct')) no.push(`Equity ${r2(eq)} is ${r2((1 - eq / start) * 100)}% under today's first reading ${r2(start)}: no new order today (limit ${V('dayLossPct')}%).`);
   return { ok: no.length === 0, why: no, open: n };
@@ -66,7 +68,7 @@ export async function autoRun({ market, out, alerts }, { store, mt4, ask, runRou
   let day = store.setting('auto.day');
   if (day?.date !== today) { day = { date: today, equity: term?.equity ?? null, trades: [] }; store.setSetting('auto.day', day); }
   if (!alerts?.length) { note(null, 'nothing flagged after the open'); return finish(); }
-  const pre = gate({ auto, live: mt.live, kill: mt.kill, terminal: term, day });
+  const pre = gate({ auto, live: mt.live, kill: mt.kill, terminal: term, day, market });
   if (!pre.ok) { note(null, 'no order: ' + pre.why.join(' ')); return finish(); }
   // the AI review: within the day's budget, or no automatic order (the review is the second opinion the owner asked for)
   if (!ask) { note(null, 'no order: Claude is not set up on the server, so there is no AI review'); return finish(); }
@@ -82,7 +84,7 @@ export async function autoRun({ market, out, alerts }, { store, mt4, ask, runRou
   let inflight = 0;
   for (const a of names) {
     day = store.setting('auto.day');
-    const g = gate({ auto: store.setting('auto'), live: mt4.settings().live, kill: mt4.settings().kill, terminal: mt4.terminal(), day, inflight });
+    const g = gate({ auto: store.setting('auto'), live: mt4.settings().live, kill: mt4.settings().kill, terminal: mt4.terminal(), day, inflight, market });
     if (!g.ok) { note(a.symbol, 'stopped: ' + g.why.join(' ')); break; }
     if (held.has(a.colmex) || day.trades.some(t => t.symbol === a.symbol)) { note(a.symbol, 'skipped: already held or traded today'); continue; }
     let round;
@@ -95,7 +97,7 @@ export async function autoRun({ market, out, alerts }, { store, mt4, ask, runRou
     if (!(value > 0 && eq > 0) || value / eq * 100 > V('maxNotionalPct')) { note(a.symbol, `skipped: the order's value ${value ?? '?'} ${p.account?.currency || ''} is over ${V('maxNotionalPct')}% of equity`, { roundId: round.id }); continue; }
     try {
       const t = mt4.approve(round, { previewId: p.id, previewHash: p.hash, who: 'auto (rules + Sonnet review)', fx, riskPct: V('riskPct') });
-      store.setSetting('auto.day', { ...day, trades: [...day.trades, { symbol: a.symbol, colmex: a.colmex, ticketId: t.ticketId, at: new Date(now).toISOString() }] });
+      store.setSetting('auto.day', { ...day, trades: [...day.trades, { market, symbol: a.symbol, colmex: a.colmex, ticketId: t.ticketId, at: new Date(now).toISOString() }] });
       inflight++; held.add(a.colmex);
       note(a.symbol, `sent: ${t.order.side} ${t.order.lots} ${t.order.symbol}, stop ${t.order.sl}, target ${t.order.tp}, risk ${p.risk.atStop} ${p.risk.currency}, value ${value}`, { roundId: round.id, ticketId: t.ticketId });
     } catch (e) { note(a.symbol, 'not approved: ' + String(e.message).slice(0, 200), { roundId: round.id }); }
