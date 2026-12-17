@@ -441,6 +441,16 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
     const fx = await mt4Fx(r);
     try { res.status(201).json(mt4.approve(r, { previewId: b.previewId, previewHash: b.previewHash, who: who(req), fx })); } catch (e) { res.status(e.status || 500).json({ error: e.message, ...(e.preview ? { preview: e.preview } : {}) }); }
   });
+  // the owner's one-off resend of a ticket (server/engine/owner-decisions.json, applied once at start-up by server/index.js):
+  // the same round, previewed and approved again with every check, at the auto-trader's risk
+  app.locals.resend = async (ticketId, who) => {
+    const t = store.mt4Ticket(String(ticketId)); if (!t) throw new Error(`no ticket ${ticketId}`);
+    const r = store.getRound(t.roundId); if (!r) throw new Error('round not found');
+    if (!r.tradePlan) r.tradePlan = tradePlan(r);
+    const fx = await mt4Fx(r), riskPct = AUTO.riskPct.value, p = mt4.preview(r, { fx, riskPct });
+    if (!p.ok) throw new Error(`blocked: ${(p.blocked || []).join(' ')}`);
+    return mt4.approve(r, { previewId: p.id, previewHash: p.hash, who, fx, riskPct });
+  };
   // the auto-trader (server/engine/autotrade.js): run by the clock after each open scan (server/index.js), never by the room
   const askNow = () => reviewAsk || (claudeAi.ready() ? claudeAi.ask : null);
   app.locals.autoRun = scanned => autoRun(scanned, { store, mt4, ask: askNow(), fxFor: r => mt4Fx(r),

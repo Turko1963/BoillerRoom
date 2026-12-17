@@ -58,6 +58,16 @@ if (process.env.MT4_BRIDGE === 'on') {
     console.log(`[mt4] bridge on; live execution ${store.setting('mt4.live')?.on ? 'ON' : 'off'}; kill switch ${store.setting('mt4.kill')?.on ? 'ON' : 'off'}`); }
 }
 const app = createApp({ store, market, broker, mt4 });
+// an owner's one-off resend (server/engine/owner-decisions.json, "resend": ticket id): once, 40 s after start (the EA reports first)
+if (mt4) setTimeout(async () => {
+  const { readFileSync } = await import('node:fs'), done = store.setting('auto.decisions') || [];
+  for (const d of JSON.parse(readFileSync(new URL('./engine/owner-decisions.json', import.meta.url), 'utf8'))) {
+    if (!d?.id || !d.resend || done.includes(d.id)) continue;
+    store.setSetting('auto.decisions', [...(store.setting('auto.decisions') || []), d.id]);
+    try { const t = await app.locals.resend(d.resend, `owner (${d.by || 'decision'})`); console.log(`[mt4] owner resend ${d.id}: ticket ${t.id || t.ticketId || '?'} approved`); }
+    catch (e) { console.warn(`[mt4] owner resend ${d.id} not sent: ${e.message}`); }
+  }
+}, 40e3).unref();
 const server = app.listen(PORT, HOST, () => {
   console.log(`Boiler Room listening on http://${HOST}:${PORT} (market: ${market.name}, db: ${DB_PATH})`);
 });

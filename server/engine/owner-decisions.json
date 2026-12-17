@@ -1,4 +1,14 @@
 [
-  { "id": "auto-on-2026-12-16", "on": true, "by": "Claude session, 2026-12-16",
-    "decision": "Owner, in his Claude Code session: 'I approve, turn auto on'; 'I don't want a trial, I want it to run, I decide when to close.' Limits as in AUTO (0.5% risk, max 10 open, 3 new a day, 2% daily stop, AI $1 a day)." }
+  {
+    "id": "auto-on-2026-12-16",
+    "on": true,
+    "by": "Claude session, 2026-12-16",
+    "decision": "Owner, in his Claude Code session: 'I approve, turn auto on'; 'I don't want a trial, I want it to run, I decide when to close.' Limits as in AUTO (0.5% risk, max 10 open, 3 new a day, 2% daily stop, AI $1 a day)."
+  },
+  {
+    "id": "resend-cabb9a3d55dc-1",
+    "resend": "cabb9a3d55dc",
+    "by": "Claude session, 2026-12-17",
+    "decision": "Owner, 2026-12-17: 'send the same order again now, I want to see it live' (LEUMI# BUY, rejected with error 131 at 08:04 UTC)."
+  }
 ]
