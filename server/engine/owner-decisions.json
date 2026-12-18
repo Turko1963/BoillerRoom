@@ -22,5 +22,11 @@
     "rescan": "US",
     "by": "Claude session, 2026-12-18",
     "decision": "Owner, 2026-12-18: approved the five changes (US regime with the VIX, targets near highs, Tel Aviv judged on its own market, AI review on the flagged names only, fit at 0.5%) and asked for a Wall Street re-check today."
+  },
+  {
+    "id": "rescan-us-2026-12-18-2",
+    "rescan": "US",
+    "by": "Claude session, 2026-12-18",
+    "decision": "Owner, 2026-12-18: option 2 for Wall Street (2% risk to a 1 ATR stop, margin at most 10% of equity), 'go, let's see a trade open': re-scan Wall Street now."
   }
 ]
