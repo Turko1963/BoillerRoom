@@ -27,8 +27,8 @@ const T = k => MT4[k].value;
 const SIDE = { buy: 'BUY', sell: 'SELL' };
 
 // the canonical string the ticket's signature covers: the EA rebuilds it from the strings it receives, byte for byte
-// v2 (EA 1.08): a pending order (type LIMIT or STOP) also signs its entry price
-export const canonical = t => t.v === '2' ? ['v2', t.id, t.login, t.server, t.symbol, t.side, t.type, t.lots, t.price, t.deviation, t.sl, t.tp, t.expires, t.magic].join('|')
+// v2 (EA 1.09): a pending order (type LIMIT or STOP) also signs its entry price and `until` (UTC seconds): the EA deletes it then by itself
+export const canonical = t => t.v === '2' ? ['v2', t.id, t.login, t.server, t.symbol, t.side, t.type, t.lots, t.price, t.until, t.deviation, t.sl, t.tp, t.expires, t.magic].join('|')
   : ['v1', t.id, t.login, t.server, t.symbol, t.side, t.type, t.lots, t.deviation, t.sl, t.tp, t.expires, t.magic].join('|');
 export const sign = (key, t) => createHmac('sha256', key).update(canonical(t)).digest('hex');
 // a protective action for an open position (the position manager, EA 1.07): its own canonical form, signed with the same key
@@ -97,7 +97,8 @@ export function previewOrder({ round, terminal, symbolMap = {}, allowlist = [], 
   if (lots < s.minLot) b(`The smallest order (${s.minLot} lot) risks ${(s.minLot * lossPerLot).toFixed(2)} ${terminal.currency}, over the ${riskBudget.toFixed(2)} ${terminal.currency} budget (${riskPct}% of equity). Not sent.`);
   if (lots > s.maxLot) b(`The size ${fmt(lots, ld)} lots is over the broker's maximum of ${s.maxLot}. Not sent (the size is never cut silently).`);
   const margin = lots * s.marginPerLot;
-  if (lots >= s.minLot && margin > terminal.freeMargin) b(`The order needs about ${margin.toFixed(2)} ${terminal.currency} of margin; the account has ${terminal.freeMargin.toFixed(2)} free.`);
+  if (lots >= s.minLot && !(terminal.freeMargin >= 0)) b('The terminal did not report the free margin. Not sent.');
+  else if (lots >= s.minLot && margin > terminal.freeMargin) b(`The order needs about ${margin.toFixed(2)} ${terminal.currency} of margin; the account has ${terminal.freeMargin.toFixed(2)} free.`);
   if (!onGrid(sl, s.tickSize) || !onGrid(tp, s.tickSize)) b('The stop or target is not on the broker\'s price grid.');
   const order = {
     login: String(terminal.login), server: terminal.server, symbol: sym, side: SIDE[side], type: 'MARKET', lots: fmt(lots, ld), deviation: String(T('deviationPoints')),
@@ -179,6 +180,8 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
       if (!pv || pv.roundId !== round.id) throw Object.assign(new Error('Unknown preview for this round: preview again.'), { status: 404 });
       if (!S.live()) throw Object.assign(new Error('Live execution is off: previews only. The owner turns it on in the server\'s terminal after confirming the broker\'s approval.'), { status: 403 });
       if (S.kill()) throw Object.assign(new Error('The kill switch is on: no new orders.'), { status: 423 });
+      // one preview, one order: a second approval (a double click, two traders) is refused
+      if (store.mt4Tickets(100).some(tid => store.mt4Ticket(tid)?.previewId === previewId)) throw Object.assign(new Error('This preview was already approved: its order is on its way. Preview again for another order.'), { status: 409 });
       if (!pv.ok || pv.hash !== previewHash) throw Object.assign(new Error('This preview cannot be approved: it was blocked, or the values you saw are not the ones previewed.'), { status: 409 });
       const fresh = previewOrder({ round, terminal: store.setting('mt4.terminal'), symbolMap: S.map(), allowlist: S.allow(), riskPct: riskOf(riskPct, riskCap), live: true, kill: false, magic, now: now(), fx });
       if (!fresh.ok) throw Object.assign(new Error(`Not approved: ${fresh.blocked.join(' ')}`), { status: 409 });
@@ -256,13 +259,20 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
      */
     async manage({ history, planFor, log: say = log }) {
       const term = store.setting('mt4.terminal'); if (!term || !key) return { pending: [], notes: ['no terminal'] };
+      // never from an old picture: the terminal must have reported in the last 2 minutes, and each position's quote must be live
+      if (!term.seenAt || now() - Date.parse(term.seenAt) > 120e3) { const r = { at: new Date(now()).toISOString(), pending: [], notes: [{ note: 'the terminal has not reported in the last 2 minutes: nothing signed' }] }; store.setSetting('mt4.manage', r); return r; }
+      const map = store.setting('mt4.manage.map') || {}; let mapped = false;
       const ours = (term.positions || []).filter(p => p.magic === magic && Number.isInteger(p.ticket) && p.openPrice > 0 && (p.type === 'BUY' || p.type === 'SELL'));
       // the BackStage ticket behind a position: its comment (BS:<id>), or after a partial close MT4's "from #<broker ticket>"
       const byBroker = new Map();
       for (const id of store.mt4Tickets(200)) for (const e of store.mt4Events(id)) { const bt = e.data?.brokerTicket; if (bt && (e.kind === 'fill' || e.kind === 'reconciled' || e.kind === 'manage')) byBroker.set(+bt, id); if (e.kind === 'manage' && e.data?.newTicket) byBroker.set(+e.data.newTicket, id); }
       const pending = [], notes = [], exp = Math.floor(now() / 1000) + 120;
       for (const p of ours) {
-        const m = /BS:([0-9a-f]{12})/.exec(p.comment || ''), f = /^from #(\d+)/.exec(p.comment || ''), id = m?.[1] || (f ? byBroker.get(+f[1]) : null) || byBroker.get(p.ticket);
+        const m = /BS:([0-9a-f]{12})/.exec(p.comment || ''), f = /^from #(\d+)/.exec(p.comment || ''), id = m?.[1] || (f ? byBroker.get(+f[1]) || map[f[1]] : null) || byBroker.get(p.ticket) || map[p.ticket];
+        // remembered for good (the last 500): after a partial close the rest carries only "from #<this ticket>"
+        if (id && map[p.ticket] !== id) { map[p.ticket] = id; mapped = true; }
+        const qt = term.specs?.[p.symbol]?.quoteTime;
+        if (!(qt > 0) || now() - qt > 120e3) { notes.push({ ticket: p.ticket, symbol: p.symbol, bsId: id || null, note: 'no live quote (the market is closed): nothing signed now' }); continue; }
         const t = id ? store.mt4Ticket(id) : null;
         if (!t) { notes.push({ ticket: p.ticket, symbol: p.symbol, note: 'not matched to a BackStage ticket: not managed' }); continue; }
         if (!byBroker.has(p.ticket)) byBroker.set(p.ticket, id);
@@ -276,6 +286,7 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
           pending.push({ ...x, expires: exp, signature: signManage(key, x), bsId: id, why: a.why });
         }
       }
+      if (mapped) store.setSetting('mt4.manage.map', Object.fromEntries(Object.entries(map).slice(-500)));
       store.setSetting('mt4.manage', { at: new Date(now()).toISOString(), pending, notes });
       for (const a of pending) say(`[mt4] manage #${a.ticket} (${a.bsId}): ${a.kind}${a.sl ? ' stop ' + a.sl : ''}${a.lots ? ' ' + a.lots + ' lots' : ''}: ${a.why}`);
       return { pending, notes };

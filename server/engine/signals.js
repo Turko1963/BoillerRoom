@@ -72,6 +72,7 @@ export async function gradeSignals({ store, market, now = Date.now() }) {
     const dir = s.side === 'short' ? -1 : 1, ret = (exit.c / s.price - 1) * 100;
     const bAt = d => { const x = (b || []).filter(k => dateOf(k.t) <= d); return x.at(-1)?.c ?? null; }, b0 = bAt(s.candleDate), b1 = bAt(exitDate);
     const benchRet = b0 && b1 ? (b1 / b0 - 1) * 100 : null;
+    if (s.benchmark && benchRet == null && now - Date.parse(exitDate) < 30 * DAY) continue; // the benchmark did not load this time: tried again, not written off
     const excess = excessOf({ dir, ret, benchRet, horizon: s.horizon, assetClass: 'stock' });
     const worst = Math.min(...path.map(k => dir * ((dir > 0 ? k.l : k.h) / s.price - 1) * 100));
     store.saveSignalOutcome({ signalId: s.id, gradedAt: new Date(now).toISOString(), status: benchRet == null ? 'no-benchmark' : 'graded', exitDate, exitPrice: exit.c, ret: r2(dir * ret), benchRet: r2(benchRet), excess, cost: r2(COSTS.stock + (dir < 0 ? COSTS.borrowPerYear * s.horizon / 252 : 0)), worst: r2(worst) });
@@ -97,7 +98,9 @@ export function ruleStats(rows, { minSample = SIGNAL.minSample.value } = {}) {
 }
 
 /** Rules whose allowed signals have a full sample and an interval wholly below the benchmark: demoted (blocked in scans). */
-export const demotedRules = stats => Object.fromEntries(stats.filter(s => s.which === 'allowed' && s.verdict === 'below the benchmark').map(s => [s.rule, s]));
+// A demoted rule logs its signals as blocked from then on, so it is let back in when all of its signals together beat the benchmark.
+export const demotedRules = stats => Object.fromEntries(stats.filter(s => s.which === 'allowed' && s.verdict === 'below the benchmark'
+  && stats.find(a => a.rule === s.rule && a.which === 'all')?.verdict !== 'beats the benchmark').map(s => [s.rule, s]));
 
 /**
  * The clock: one cheap scan of every universe (no AI, free sources), logging what it finds. Run on a timer on the server,

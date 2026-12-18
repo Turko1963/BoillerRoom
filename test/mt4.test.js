@@ -411,3 +411,14 @@ test('auto switch from the room: on needs the account number, off needs nothing,
     assert.equal(off.status, 200); assert.equal(off.body.on, false);
   } finally { env.close(); }
 });
+
+test('found before the 3-month run: one preview is one order (a double click on Approve is refused)', async () => {
+  const env = await setup({ live: true });
+  try {
+    await env.hello();
+    const p = (await env.call('POST', '/mt4/preview', { roundId: env.roundId })).body, body = { roundId: env.roundId, previewId: p.id, previewHash: p.hash };
+    assert.equal((await env.call('POST', '/mt4/approve', body)).status, 201);
+    const twice = await env.call('POST', '/mt4/approve', body);
+    assert.equal(twice.status, 409); assert.match(twice.body.error, /already approved/);
+  } finally { env.close(); }
+});

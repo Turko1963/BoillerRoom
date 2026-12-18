@@ -52,7 +52,7 @@ test('the bridge signs the actions for the EA, hands each out until answered, an
   const mt4 = createMt4Bridge({ store, secrets: { eaToken: 'tok-not-a-secret-123', ticketKey: 'key-not-a-secret-123' }, now: () => clock, log: m => logs.push(m) });
   const { id: roundId } = store.saveRound({ tk: 'X', call: 'Buy', conv: 70, p: 100, ticket: { Entry: '$100' }, brief: 'X?', mode: 'trader', R: {}, debate: [] });
   store.mt4Ticket_create({ id: 'aaaaaaaaaaaa', previewId: 'p', roundId, createdAt: new Date(T0).toISOString(), approvedBy: 'auto', expiresAt: T0 + 120e3, order: { symbol: 'X#', side: 'BUY', lots: '10', sl: '95.00', tp: '111.00' }, signature: 'x' });
-  store.setSetting('mt4.terminal', { positions: [pos({ price: 106 })], specs: { 'X#': spec } });
+  store.setSetting('mt4.terminal', { seenAt: new Date(clock).toISOString(), positions: [pos({ price: 106 })], specs: { 'X#': { ...spec, quoteTime: clock } } });
   const r = await mt4.manage({ history: async () => candles([103, 106]), planFor });
   assert.equal(r.pending.length, 1); const a = r.pending[0];
   assert.equal(a.signature, signManage('key-not-a-secret-123', { ...a, expires: String(a.expires) }));
@@ -88,7 +88,7 @@ test('EA 1.08: a pending order signs its price (v2), the broker\'s candles and s
   const { canonical } = await import('../server/broker/mt4.js');
   const o = { id: 'i', login: '1', server: 'S', symbol: 'X#', side: 'BUY', type: 'MARKET', lots: '10', deviation: '20', sl: '95.00', tp: '111.00', expires: '9', magic: '20261212' };
   assert.equal(canonical(o), 'v1|i|1|S|X#|BUY|MARKET|10|20|95.00|111.00|9|20261212', 'market orders unchanged');
-  assert.equal(canonical({ ...o, v: '2', type: 'LIMIT', price: '99.50' }), 'v2|i|1|S|X#|BUY|LIMIT|10|99.50|20|95.00|111.00|9|20261212');
+  assert.equal(canonical({ ...o, v: '2', type: 'LIMIT', price: '99.50', until: '1800000000' }), 'v2|i|1|S|X#|BUY|LIMIT|10|99.50|1800000000|20|95.00|111.00|9|20261212');
   let clock = at(2); const store = openStore(':memory:');
   const mt4 = createMt4Bridge({ store, secrets: { eaToken: 'tok-not-a-secret-123', ticketKey: 'key-not-a-secret-123' }, now: () => clock, log: () => {} });
   const srv = createApp({ store, market: demo, openRoom: true, mt4 }).listen(0); await new Promise(z => srv.once('listening', z));
@@ -108,4 +108,29 @@ test('EA 1.08: a pending order signs its price (v2), the broker\'s candles and s
     const c = mt4.command({ ticket: 10, kind: 'cancel' }); assert.equal(c.ok, true);
     assert.equal(store.setting('mt4.manage.manual').find(x => x.id === c.id).sl, '');
   } finally { srv.close(); store.close(); }
+});
+
+test('found before the 3-month run: a gap through the new stop is a close, and nothing is signed from an old picture', async () => {
+  // yesterday's close moved the stop to about break-even; today the price opened under it
+  const r = planFor({ pos: pos({ price: 98 }), from, candles: candles([103, 106]), spec, now: at(2) });
+  assert.equal(r.actions.length, 1); assert.equal(r.actions[0].kind, 'close'); assert.match(r.actions[0].why, /through the trailing stop/);
+  let clock = at(2); const store = openStore(':memory:');
+  const mt4 = createMt4Bridge({ store, secrets: { eaToken: 'tok-not-a-secret-123', ticketKey: 'key-not-a-secret-123' }, now: () => clock, log: () => {} });
+  try {
+    const { id: roundId } = store.saveRound({ tk: 'X', call: 'Buy', conv: 70, p: 100, ticket: { Entry: '$100' }, brief: 'X?', mode: 'trader', R: {}, debate: [] });
+    store.mt4Ticket_create({ id: 'aaaaaaaaaaaa', previewId: 'p', roundId, createdAt: new Date(T0).toISOString(), approvedBy: 'auto', expiresAt: T0 + 120e3, order: { symbol: 'X#', side: 'BUY', lots: '10', sl: '95.00', tp: '111.00' }, signature: 'x' });
+    const T = (seen, quote) => store.setSetting('mt4.terminal', { seenAt: new Date(seen).toISOString(), positions: [pos({ price: 106 })], specs: { 'X#': { ...spec, quoteTime: quote } } });
+    T(clock - 20 * 3600e3, clock - 20 * 3600e3);
+    assert.equal((await mt4.manage({ history: async () => candles([103, 106]), planFor })).pending.length, 0, 'the EA has been away for 20 hours');
+    T(clock, clock - 3 * 3600e3);
+    const closed = await mt4.manage({ history: async () => candles([103, 106]), planFor });
+    assert.equal(closed.pending.length, 0); assert.match(closed.notes[0].note, /market is closed/);
+    T(clock, clock);
+    assert.equal((await mt4.manage({ history: async () => candles([103, 106]), planFor })).pending.length, 1);
+    assert.equal(store.setting('mt4.manage.map')['9'], 'aaaaaaaaaaaa', 'the broker ticket is remembered for the rest after a partial close');
+    // the rest of a partial close, with no event to find it by: matched through the remembered ticket
+    store.setSetting('mt4.terminal', { seenAt: new Date(clock).toISOString(), positions: [pos({ ticket: 12, lots: 5, comment: 'from #9', price: 106 })], specs: { 'X#': { ...spec, quoteTime: clock } } });
+    const rest = await mt4.manage({ history: async () => candles([103, 106]), planFor });
+    assert.equal(rest.notes[0].bsId, 'aaaaaaaaaaaa');
+  } finally { store.close(); }
 });

@@ -100,7 +100,8 @@ if (market.name === 'live' && market.scanSources && process.env.SIGNAL_SCANS !==
         // then the auto-trader (off unless npm run mt4 -- auto on): AI review within $1 a day, Rules debate, the bridge's limits
         if (mt4) for (const x of r) await app.locals.autoRun({ market: x.market, out: x.out, alerts: x.found }).catch(e => console.warn('[auto]', e.message)); })
       .catch(e => console.warn('[open scan]', e.message));
-    if (cx) setInterval(opens, 5 * 60e3).unref();
+    let scanning = false; // a slow scan (the data source timing out) must not start a second one beside it
+    if (cx) setInterval(() => { if (scanning) return; scanning = true; opens().finally(() => { scanning = false; }); }, 5 * 60e3).unref();
     // an owner's one-off re-scan of a market now (owner-decisions.json, "rescan": "US" or "TASE"), once, a minute after start
     if (cx && mt4) setTimeout(async () => {
       const { readFileSync } = await import('node:fs');
@@ -127,5 +128,7 @@ if (market.name === 'live' && market.scanSources && process.env.SIGNAL_SCANS !==
 }
 
 const shutdown = () => server.close(() => { store.close(); process.exit(0); });
+// a stray rejection (a route or a timer that threw) is logged, not fatal: the process must stay up to manage open positions
+process.on('unhandledRejection', e => console.error('[unhandled]', e?.stack || e));
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

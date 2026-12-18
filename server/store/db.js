@@ -467,7 +467,7 @@ export function openStore(path) {
     mt4PreviewRow: id => { const r = db.prepare('SELECT * FROM mt4_previews WHERE id = ?').get(id); return r && { id: r.id, roundId: r.round_id, hash: r.hash, ok: !!r.ok, body: JSON.parse(r.body) }; },
     mt4Ticket_create: t => db.prepare('INSERT INTO mt4_tickets (id, preview_id, round_id, created_at, approved_by, expires_at, ord, signature) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .run(t.id, t.previewId, t.roundId, t.createdAt, t.approvedBy, t.expiresAt, JSON.stringify(t.order), t.signature),
-    mt4Ticket: id => { const r = db.prepare('SELECT * FROM mt4_tickets WHERE id = ?').get(id); return r && { id: r.id, roundId: r.round_id, createdAt: r.created_at, approvedBy: r.approved_by, expiresAt: r.expires_at, order: JSON.parse(r.ord), signature: r.signature }; },
+    mt4Ticket: id => { const r = db.prepare('SELECT * FROM mt4_tickets WHERE id = ?').get(id); return r && { id: r.id, previewId: r.preview_id, roundId: r.round_id, createdAt: r.created_at, approvedBy: r.approved_by, expiresAt: r.expires_at, order: JSON.parse(r.ord), signature: r.signature }; },
     // tickets not yet claimed and not expired (seconds), oldest first
     mt4OpenTickets: nowSec => db.prepare("SELECT t.* FROM mt4_tickets t WHERE t.expires_at >= ? AND NOT EXISTS (SELECT 1 FROM mt4_events e WHERE e.ticket_id = t.id AND e.kind = 'claimed') ORDER BY t.created_at")
       .all(nowSec * 1000).map(r => ({ id: r.id, expiresAt: r.expires_at, order: JSON.parse(r.ord), signature: r.signature })),

@@ -138,6 +138,20 @@ Keep that contract. If you change the shape of the round, update the frontend in
   MaxDailyLossPct): the server cannot pass them. The owner's commands: `mt4.command()` (setting `mt4.manage.manual`, valid 10 min),
   `npm run mt4 -- close|stop|target|cancel|bars|catalog`. New rules = server code only. `test/mq4syntax.test.js` checks the EA's
   syntax (strings, brackets, our functions defined, version) since MetaEditor is not available here.
+  EA 1.09 (after two independent reviews before the 3-month run): `BackStageUrl2` (the other address after 3 failed polls; the
+  server has a fixed one, `https://161-35-208-147.sslip.io` through Caddy, beside the quick tunnel), `Guard()` and `PendingSweep()`
+  run before the hello (a position never waits for the server to get its stop; a pending order dies at its signed `until` or on
+  the kill switch), the broker-time offset is measured only on a new tick, `v2|...|price|until|...`.
+
+- The account's brake and ladder (`server/engine/throttle.js`, pure; `test/throttle.test.js`): equity 10% under its peak = half
+  risk, 15% under = no new automatic orders until the owner resets (`npm run mt4 -- brake reset`, or `"brakeReset"` in
+  owner-decisions.json). The ladder (0.5% -> 0.75% after 30 closed trades with profit factor 1.2 -> 1% after 60 with 1.3, never above
+  the owner's setting) adds risk, so it is off unless the owner decides (`"ladder": true`). State in `throttle.state`, in
+  `GET /api/mt4/auto` as `brake`. Also from that review: autoRun skips a name with the plan's `earnings` warning, Wall Street
+  needs a margin figure and a value at most 100% of equity, the day's baseline is the EA's first reading of the UTC day (no
+  reading, no order), a stale terminal (2 min) blocks orders and the manager, a stop the price already crossed becomes a close,
+  one preview is one ticket, `auto` rounds do not use learned desk weights, scans never overlap, spent one-off owner decisions
+  are removed from the file.
 
 - Funnel log (the owner's "very important for learning", 2026-12-19): `server/engine/funnel.js` (`logFunnel`, `gradeFunnel`,
   `funnelStats`), tables `auto_funnel` and `auto_funnel_outcomes` (append-only). autoRun logs every name at each stage (setup,

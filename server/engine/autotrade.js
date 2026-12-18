@@ -7,6 +7,7 @@
 import { estimate, reviewScan, logReview } from './scanreview.js';
 import { sideOf } from './scanplus.js';
 import { logFunnel } from './funnel.js';
+import { throttle } from './throttle.js';
 
 export const AUTO = {
   riskPct: { value: 0.5, why: 'Risk per automatic order: 0.5% of equity to the stop (half of a hand-approved order).' },
@@ -14,7 +15,7 @@ export const AUTO = {
   maxNewPerDay: { value: 3, why: 'At most 3 new automatic orders a day in each market (Tel Aviv and Wall Street apart).' },
   dayLossPct: { value: 2, why: 'No new order once equity is 2% under the day\'s first reading.' },
   maxNotionalPct: { value: 20, why: 'One order\'s value at most 20% of equity: small positions even when the stop is close.' },
-  us: { value: { riskPct: 2, stopAtr: 1, maxMarginPct: 10 }, why: 'Wall Street (the owner\'s decision, 2026-12-18): Colmex\'s smallest US order is 10 shares, so 2% risk to a stop 1 ATR away, and the margin (not the value) at most 10% of equity.' },
+  us: { value: { riskPct: 2, stopAtr: 1, maxMarginPct: 10, maxNotionalPct: 100 }, why: 'Wall Street (the owner\'s decision, 2026-12-18): Colmex\'s smallest US order is 10 shares, so 2% risk to a stop 1 ATR away, and the margin (not the value) at most 10% of equity.' },
   aiUsdPerDay: { value: 1, why: 'Paid AI calls (the scan reviews) at most $1 a day, at list prices, automatic and by click together.' }
 };
 const V = k => AUTO[k].value;
@@ -25,8 +26,10 @@ export const dayOf = t => new Date(t).toISOString().slice(0, 10);
  * May a new automatic order go now? Pure. terminal: the EA's last report (openOrders from EA 1.05); day: { date, equity,
  * trades }; inflight: approved tickets with no broker answer yet. Every reason it may not is listed.
  */
-export function gate({ auto, live, kill, terminal, day, inflight = 0, market = null }) {
+export function gate({ auto, live, kill, terminal, day, inflight = 0, market = null, now = null }) {
   const no = [];
+  // a terminal that stopped reporting is not a basis for a new order (seenAt from the bridge; now from the caller)
+  if (now != null && terminal?.seenAt && now - Date.parse(terminal.seenAt) > 120e3) no.push(`The MT4 terminal last reported ${Math.round((now - Date.parse(terminal.seenAt)) / 60e3)} min ago.`);
   if (!auto?.on) no.push('Automatic trading is off (npm run mt4 -- auto on).');
   if (!live) no.push('Live execution is off.');
   if (kill) no.push('The kill switch is on.');
@@ -40,6 +43,8 @@ export function gate({ auto, live, kill, terminal, day, inflight = 0, market = n
   const made = market ? per(market) : Math.max(0, ...[...new Set((day?.trades || []).map(t => t.market).filter(Boolean)), null].map(m => m ? per(m) : (day?.trades || []).filter(t => !t.market).length));
   if (made >= V('maxNewPerDay')) no.push(`${made} automatic orders today${market ? ' in ' + market : ''}: the limit is ${V('maxNewPerDay')} a market.`);
   const eq = terminal?.equity, start = day?.equity;
+  // without today's first reading the daily loss stop cannot be measured: no order rather than an unmeasured one
+  if (terminal && day && !(start > 0)) no.push('No equity reading for today yet: the daily loss limit cannot be measured.');
   if (eq > 0 && start > 0 && (eq / start - 1) * 100 <= -V('dayLossPct')) no.push(`Equity ${r2(eq)} is ${r2((1 - eq / start) * 100)}% under today's first reading ${r2(start)}: no new order today (limit ${V('dayLossPct')}%).`);
   return { ok: no.length === 0, why: no, open: n };
 }
@@ -62,14 +67,22 @@ export const pickNames = (alerts, review) => {
  * deps: { store, mt4, ask, runRound(brief) -> saved round, fxFor(round) -> fx, log, now }. Returns what it did, per name.
  */
 export async function autoRun({ market, out, alerts }, { store, mt4, ask, runRound, fxFor = async () => null, log = console.log, now = Date.now() }) {
-  const done = [], note = (symbol, what, extra = {}) => { const e = { at: new Date(now).toISOString(), market, symbol, what, ...extra }; done.push(e); log(`[auto] ${market} ${symbol || '-'}: ${what}`); };
+  const t0 = Date.now(), done = [], note = (symbol, what, extra = {}) => { const e = { at: new Date(now).toISOString(), market, symbol, what, ...extra }; done.push(e); log(`[auto] ${market} ${symbol || '-'}: ${what}`); };
   const finish = () => { store.setSetting('auto.log', [...(store.setting('auto.log') || []), ...done].slice(-100)); return done; };
   const auto = store.setting('auto'), mt = mt4?.settings?.() || {};
   if (!mt4 || !auto?.on) { note(null, !mt4 ? 'no MT4 bridge' : 'automatic trading is off'); return finish(); }
   // the day's first equity reading: the daily loss limit is measured from it
   const term = mt4.terminal(), today = dayOf(now);
   let day = store.setting('auto.day');
-  if (day?.date !== today) { day = { date: today, equity: term?.equity ?? null, trades: [] }; store.setSetting('auto.day', day); }
+  // the first reading the EA sent today (UTC), not the equity at the first scan: an overnight gap counts against the day
+  const first = () => (store.mt4EquitySince ? store.mt4EquitySince(today).find(r => r.date === today)?.equity ?? null : term?.equity ?? null);
+  if (day?.date !== today) { day = { date: today, equity: first(), trades: [] }; store.setSetting('auto.day', day); }
+  else if (!(day.equity > 0) && first() > 0) { day = { ...day, equity: first() }; store.setSetting('auto.day', day); }
+  // the account's brake (throttle.js): half risk 10% under the peak, no new orders 15% under; the ladder only by the owner's decision
+  const th = throttle({ equity: term?.equity, rows: store.mt4EquitySince?.(dayOf(now - 365 * 864e5)) || [], closed: (store.mt4ClosedSince?.(0) || []), since: store.setting('throttle.since') || null,
+    ladderOn: store.setting('throttle.ladder')?.on === true, base: V('riskPct'), ownerCap: mt.riskPct ?? 1 });
+  store.setSetting('throttle.state', { at: new Date(now).toISOString(), ...th });
+  if (th.pause) { note(null, 'no order: ' + th.why); return finish(); }
   // the funnel (server/engine/funnel.js): every name with an allowed setup, at each stage it reaches, graded 10 sessions later
   const K = new Map((out?.candidates || []).map(k => [k.symbol, k])), A = new Set((alerts || []).map(a => a.symbol));
   const F = (stage, symbol, passed, reason) => { const k = K.get(symbol), al = (alerts || []).find(a => a.symbol === symbol);
@@ -77,7 +90,7 @@ export async function autoRun({ market, out, alerts }, { store, mt4, ask, runRou
   for (const k of out?.candidates || []) if ((k.setups || []).some(x => x.allowed))
     F('setup', k.symbol, A.has(k.symbol), A.has(k.symbol) ? 'flagged after the open' : [k.broker?.tradable === false ? 'not on Colmex' : null, k.fit && k.fit.status !== 'fits' ? `fit: ${k.fit.why}` : null, k.openCheck && k.openCheck.state !== 'valid' ? `open check: ${k.openCheck.why}` : null].filter(Boolean).join(' ') || 'not flagged');
   if (!alerts?.length) { note(null, 'nothing flagged after the open'); return finish(); }
-  const pre = gate({ auto, live: mt.live, kill: mt.kill, terminal: term, day, market });
+  const pre = gate({ auto, live: mt.live, kill: mt.kill, terminal: term, day, market, now });
   if (!pre.ok) { note(null, 'no order: ' + pre.why.join(' ')); return finish(); }
   // the AI review: within the day's budget, or no automatic order (the review is the second opinion the owner asked for)
   if (!ask) { note(null, 'no order: Claude is not set up on the server, so there is no AI review'); return finish(); }
@@ -96,24 +109,34 @@ export async function autoRun({ market, out, alerts }, { store, mt4, ask, runRou
   let inflight = 0;
   for (const a of names) {
     day = store.setting('auto.day');
-    const g = gate({ auto: store.setting('auto'), live: mt4.settings().live, kill: mt4.settings().kill, terminal: mt4.terminal(), day, inflight, market });
+    const g = gate({ auto: store.setting('auto'), live: mt4.settings().live, kill: mt4.settings().kill, terminal: mt4.terminal(), day, inflight, market, now: now + (Date.now() - t0) });
     if (!g.ok) { note(a.symbol, 'stopped: ' + g.why.join(' ')); break; }
     if (held.has(a.colmex) || day.trades.some(t => t.symbol === a.symbol)) { note(a.symbol, 'skipped: already held or traded today'); continue; }
     let round;
     try { round = await runRound(`Is ${a.symbol} a trade right now?`); } catch (e) { note(a.symbol, 'skipped: the debate failed (' + String(e.message).slice(0, 120) + ')'); continue; }
     const want = a.side === 'short' ? 'sell' : 'buy';
     F('debate', a.symbol, round.tradePlan?.side === want, `${round.direction || 'no trade'} at ${round.vote?.score ?? round.net ?? '?'}${round.vote?.overrides?.length ? ': ' + round.vote.overrides.map(o => o.why).join(' ') : ''}`);
+    // the plan's own warning: no new trade this close to an earnings report (the tested rule; a gap ignores the stop)
+    const earn = (round.tradePlan?.warnings || []).find(w => w.id === 'earnings');
+    if (round.tradePlan?.side === want && earn) { F('order', a.symbol, false, 'earnings in ' + earn.days + ' days'); note(a.symbol, `skipped: an earnings report in ${earn.days} day(s): no new trade this close to it`, { roundId: round.id }); continue; }
     if (round.tradePlan?.side !== want) { note(a.symbol, `skipped: the Rules debate said ${round.direction || round.ticket?.side || 'no trade'}, not ${a.side}`, { roundId: round.id }); continue; }
     // Wall Street: the tighter stop (AUTO.us.stopAtr, as the scan's fit measured it) and its own risk
-    const us = market === 'US', U = V('us'), risk = us ? U.riskPct : V('riskPct'), cap = us ? U.riskPct : 0;
+    const us = market === 'US', U = V('us'), risk = us ? +(U.riskPct * th.mult).toFixed(3) : th.riskPct, cap = us ? risk : 0;
     if (us && round.tradePlan && a.stopPct > 0) { const e = round.tradePlan.entry, d = round.tradePlan.side === 'sell' ? -1 : 1, tight = +(e * (1 - d * a.stopPct / 100)).toFixed(4);
       if (d * (e - tight) < d * (e - round.tradePlan.stop)) round.tradePlan = { ...round.tradePlan, stop: tight, stopNote: `${U.stopAtr} ATR (Wall Street, automatic)` }; }
     const fx = await fxFor(round), p = mt4.preview(round, { fx, riskPct: risk, riskCap: cap });
     if (!p.ok) { F('order', a.symbol, false, 'preview: ' + (p.blocked || []).join(' ')); note(a.symbol, 'skipped: ' + (p.blocked || []).join(' '), { roundId: round.id }); continue; }
     const value = notionalOf(p), eq = p.account?.equity;
+    // Wall Street: the margin must be known (a broker reporting 0 would let any size through) and the value capped too
+    if (us && (!(p.margin > 0) || !(value > 0 && eq > 0) || value / eq * 100 > U.maxNotionalPct)) {
+      F('order', a.symbol, false, !(p.margin > 0) ? 'margin unknown' : `value ${value} over ${U.maxNotionalPct}%`);
+      note(a.symbol, !(p.margin > 0) ? 'skipped: the broker reports no margin for this order, so its size cannot be checked' : `skipped: the order's value ${value} is over ${U.maxNotionalPct}% of equity`, { roundId: round.id }); continue; }
     if (us ? !(eq > 0 && p.margin >= 0 && p.margin / eq * 100 <= U.maxMarginPct) : (!(value > 0 && eq > 0) || value / eq * 100 > V('maxNotionalPct'))) {
       F('order', a.symbol, false, us ? `margin ${p.margin} over ${U.maxMarginPct}%` : `value ${value} over ${V('maxNotionalPct')}%`);
       note(a.symbol, us ? `skipped: the order's margin ${p.margin ?? '?'} is over ${U.maxMarginPct}% of equity` : `skipped: the order's value ${value ?? '?'} ${p.account?.currency || ''} is over ${V('maxNotionalPct')}% of equity`, { roundId: round.id }); continue; }
+    // the debate took time: the day's record again, right before the approval (another run may have traded meanwhile)
+    day = store.setting('auto.day') || day;
+    if (day.trades.some(t => t.symbol === a.symbol) || day.trades.filter(t => !t.market || t.market === market).length >= V('maxNewPerDay')) { note(a.symbol, 'skipped: traded meanwhile, or the day\'s limit was reached'); continue; }
     try {
       const t = mt4.approve(round, { previewId: p.id, previewHash: p.hash, who: 'auto (rules + Sonnet review)', fx, riskPct: risk, riskCap: cap });
       store.setSetting('auto.day', { ...day, trades: [...day.trades, { market, symbol: a.symbol, colmex: a.colmex, ticketId: t.ticketId, at: new Date(now).toISOString() }] });
@@ -129,7 +152,7 @@ export async function autoRun({ market, out, alerts }, { store, mt4, ask, runRou
 export function autoStatus(store, mt4, now = Date.now()) {
   const term = mt4?.terminal?.() || null, day = store.setting('auto.day'), today = dayOf(now), mt = mt4?.settings?.() || {};
   const d = day?.date === today ? day : { date: today, equity: null, trades: [] };
-  return { on: !!store.setting('auto')?.on, since: store.setting('auto') || null, limits: Object.fromEntries(Object.entries(AUTO).map(([k, v]) => [k, v.value])),
+  return { on: !!store.setting('auto')?.on, since: store.setting('auto') || null, brake: store.setting('throttle.state') || null, ladder: store.setting('throttle.ladder')?.on === true, limits: Object.fromEntries(Object.entries(AUTO).map(([k, v]) => [k, v.value])),
     today: { trades: d.trades, equityStart: d.equity }, open: Number.isFinite(term?.openOrders) ? term.openOrders : null,
     ai: { spent: r2(store.scanReviewSpendSince(today)), cap: V('aiUsdPerDay') }, gate: gate({ auto: store.setting('auto'), live: mt.live, kill: mt.kill, terminal: term, day: d }),
     log: (store.setting('auto.log') || []).slice(-20) };
@@ -168,7 +191,12 @@ export function trialReport(store, mt4, now = Date.now()) {
 export function applyOwnerDecisions(store, decisions, { equity = null, now = new Date().toISOString() } = {}) {
   const done = store.setting('auto.decisions') || [], applied = [];
   for (const d of decisions || []) {
-    if (!d?.id || done.includes(d.id) || typeof d.on !== 'boolean') continue;
+    if (!d?.id || done.includes(d.id)) continue;
+    // the brake and the ladder (throttle.js): "ladder": true|false turns the risk ladder on or off; "brakeReset": "YYYY-MM-DD"
+    // counts the equity peak from that date (after the owner looked at a 15% pause, or after a withdrawal)
+    if (typeof d.ladder === 'boolean') { store.setSetting('throttle.ladder', { on: d.ladder, at: now, by: `owner (${d.by || 'decision'})`, decision: String(d.decision || '').slice(0, 300) }); done.push(d.id); applied.push(d.id); continue; }
+    if (typeof d.brakeReset === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.brakeReset)) { store.setSetting('throttle.since', d.brakeReset); done.push(d.id); applied.push(d.id); continue; }
+    if (typeof d.on !== 'boolean') continue;
     if (d.on && !store.setting('auto.trial')) store.setSetting('auto.trial', { start: now, equity });
     store.setSetting('auto', { on: d.on, at: now, by: `owner (${d.by || 'decision'})`, decision: String(d.decision || '').slice(0, 300) });
     done.push(d.id); applied.push(d.id);

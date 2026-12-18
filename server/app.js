@@ -273,7 +273,7 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
     const book = market.name === 'demo' ? [] : store.listOrders(30).filter(o => o.createdAt >= since).map(o => ({ ticker: o.ticker, side: o.side, assetClass: store.getRound(o.roundId)?.assetClass }));
     // memory: each desk's graded record, given to the AI desks before they speak
     const memory = brain !== 'rules' && market.name !== 'demo' ? ticker => deskMemory(store, mode, ticker) : null;
-    const c = await market.round(brief, mode, { brain, weights: market.name === 'demo' ? null : weightsFor(store, mode), book, memory });
+    const c = await market.round(brief, mode, { brain, weights: market.name === 'demo' || member === 'auto' ? null : weightsFor(store, mode), book, memory });
     // saved in English (the scoreboard and the desks' memory read it); the room gets it in the language asked for
     c.tradePlan = tradePlan(c); // where to get in and out, and how to manage it (the Trade plan tab)
     // the conviction with its uncertainty, as known at decision time: its band's record in the calibration period

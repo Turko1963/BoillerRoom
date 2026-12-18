@@ -95,6 +95,11 @@ try {
   } else if (cmd === 'funnel') {
     const { funnelStats } = await import('../server/engine/funnel.js'), rows = store.funnelRows(a || '0000');
     console.log(JSON.stringify({ rows: rows.length, stats: funnelStats(rows) }, null, 2));
+  } else if (cmd === 'brake') {
+    // the account's brake and ladder (server/engine/throttle.js): brake | brake reset (the peak counts from today) | brake ladder on|off
+    if (a === 'reset') { set('throttle.since', new Date().toISOString().slice(0, 10)); console.log('The equity peak is counted from today.'); }
+    else if (a === 'ladder' && (b === 'on' || b === 'off')) { set('throttle.ladder', { on: b === 'on', at: new Date().toISOString(), by: 'owner (terminal)' }); console.log(`The risk ladder is ${b.toUpperCase()}.`); }
+    else console.log(JSON.stringify({ state: get('throttle.state') || null, since: get('throttle.since') || null, ladder: get('throttle.ladder') || { on: false } }, null, 2));
   } else if (cmd === 'auto') {
     // the auto-trader (server/engine/autotrade.js): its limits are in code; this only turns it on or off
     if (a === 'off') { set('auto', { on: false, at: new Date().toISOString(), by: 'owner (terminal)' }); console.log('Automatic trading OFF. Open positions are not touched.'); }

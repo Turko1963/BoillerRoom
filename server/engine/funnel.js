@@ -29,6 +29,7 @@ export async function gradeFunnel({ store, market, now = Date.now() }) {
     const exit = after[FUNNEL.horizon - 1], exitDate = dateOf(exit.t), dir = f.side === 'short' ? -1 : 1, ret = (exit.c / f.price - 1) * 100;
     const bAt = d => (b || []).filter(k => dateOf(k.t) <= d).at(-1)?.c ?? null, b0 = bAt(f.date), b1 = bAt(exitDate);
     const benchRet = b0 && b1 ? (b1 / b0 - 1) * 100 : null;
+    if (f.benchmark && benchRet == null && now - Date.parse(exitDate) < 30 * DAY) continue; // the benchmark did not load this time: tried again, not written off
     store.funnelOutcome({ funnelId: f.id, gradedAt: new Date(now).toISOString(), status: benchRet == null ? 'no-benchmark' : 'graded', exitDate, ret: r2(dir * ret), benchRet: r2(benchRet),
       excess: benchRet == null ? null : excessOf({ dir, ret, benchRet, horizon: FUNNEL.horizon, assetClass: 'stock' }) });
     graded++;

@@ -45,7 +45,10 @@ export function planFor({ pos, from, candles, spec, now = Date.now(), rules = RU
     if (!canHalf && !partial) notes.push(`half of ${pos.lots} would be under the broker's minimum of ${min}: no half at +${rules.partialAt}R, the whole position trails instead`);
     const st = daily.find(x => x.type === 'stop');
     if (st) { const sl = grid(st.stop), cur = pos.sl > 0 ? pos.sl : null;
-      if (cur == null || d * (sl - cur) > tick / 2) actions.push({ kind: 'stop', sl, why: st.why }); }
+      if (cur == null || d * (sl - cur) > tick / 2) {
+        // the price is already at or through the new stop (a gap): the tested plan is out at the open, so close instead
+        if (pos.price > 0 && d * (pos.price - sl) <= 0) actions.push({ kind: 'close', lots: pos.lots, why: `the price ${pos.price} is through the trailing stop ${sl}: out` });
+        else actions.push({ kind: 'stop', sl, why: st.why }); } }
   }
   return { actions, notes, state: { R: +R.toFixed(6), gainR: pos.price > 0 ? +(((pos.price - E) * d) / R).toFixed(2) : null, sessions, best, atr: a, scale, partial } };
 }

@@ -16,11 +16,14 @@ test('gate: every limit blocks, and EA 1.04 (no open count) blocks', () => {
   assert.match(gate({ auto: { on: false }, live: true, terminal: term(), day: {} }).why.join(), /off/);
   assert.match(gate({ auto: { on: true }, live: true, terminal: term({ openOrders: undefined }), day: {} }).why.join(), /EA 1.05/);
   assert.match(gate({ auto: { on: true }, live: true, terminal: term({ openOrders: 9 }), day: {}, inflight: 1 }).why.join(), /limit is 10/);
-  assert.equal(gate({ auto: { on: true }, live: true, terminal: term({ openOrders: 9 }), day: {} }).ok, true);
+  assert.equal(gate({ auto: { on: true }, live: true, terminal: term({ openOrders: 9 }), day: { equity: 1500 } }).ok, true);
   assert.match(gate({ auto: { on: true }, live: true, terminal: term(), day: { trades: [1, 2, 3] } }).why.join(), /limit is 3/);
   assert.match(gate({ auto: { on: true }, live: true, terminal: term({ equity: 1469 }), day: { equity: 1500, trades: [] } }).why.join(), /under today's first reading/);
   assert.match(gate({ auto: { on: true }, live: true, kill: true, terminal: term(), day: {} }).why.join(), /kill/);
   assert.match(gate({ auto: { on: true }, live: false, terminal: term(), day: {} }).why.join(), /Live/);
+  // found by the review before the 3-month run: no reading for today, or a terminal that stopped reporting, is no basis for an order
+  assert.match(gate({ auto: { on: true }, live: true, terminal: term(), day: { equity: null, trades: [] } }).why.join(), /cannot be measured/);
+  assert.match(gate({ auto: { on: true }, live: true, terminal: term(), day: { equity: 1500, trades: [] }, now: NOW + 20 * 60e3 }).why.join(), /last reported 20 min ago/);
 });
 
 test('notional: risk over the stop distance; names need the AI review\'s "debate"', () => {
@@ -53,6 +56,25 @@ test('autoRun: off does nothing; on sends only the AI-picked name, at 0.5% risk,
   const again = fakeBridge(st);
   await autoRun({ market: 'TASE', out, alerts }, { store: st, mt4: again, ask, runRound, now: NOW + 60e3, log: () => {} });
   assert.equal(again.approved.length, 0);
+});
+
+test('found before the 3-month run: no order into an earnings report, on Wall Street without a margin figure, or under the brake', async () => {
+  const earn = async brief => { const tk = brief.split(' ')[1]; return { id: 'r' + tk, tk, tradePlan: { side: 'buy', warnings: [{ id: 'earnings', days: 1, text: 'x' }] } }; };
+  const s1 = memStore({ auto: { on: true } }), b1 = fakeBridge(s1);
+  const d1 = await autoRun({ market: 'TASE', out, alerts }, { store: s1, mt4: b1, ask, runRound: earn, now: NOW, log: () => {} });
+  assert.equal(b1.approved.length, 0); assert.ok(d1.some(e => /earnings report in 1 day/.test(e.what)));
+  // Wall Street: the fake bridge reports no margin at all
+  const s2 = memStore({ auto: { on: true } }), b2 = fakeBridge(s2);
+  const d2 = await autoRun({ market: 'US', out, alerts }, { store: s2, mt4: b2, ask, runRound, now: NOW, log: () => {} });
+  assert.equal(b2.approved.length, 0); assert.ok(d2.some(e => /no margin/.test(e.what)));
+  // the brake: equity 25% under its peak -> nothing, before any paid review
+  const s3 = memStore({ auto: { on: true } }); s3.mt4EquitySince = () => [{ date: '2026-12-01', equity: 2000 }, { date: '2026-12-16', equity: 1500 }]; s3.mt4ClosedSince = () => [];
+  const b3 = fakeBridge(s3), d3 = await autoRun({ market: 'TASE', out, alerts }, { store: s3, mt4: b3, ask, runRound, now: NOW, log: () => {} });
+  assert.equal(b3.approved.length, 0); assert.equal(s3.reviews.length, 0); assert.ok(d3.some(e => /paused/.test(e.what)));
+  // 12% under: half risk
+  const s4 = memStore({ auto: { on: true } }); s4.mt4EquitySince = () => [{ date: '2026-12-01', equity: 1705 }, { date: '2026-12-16', equity: 1500 }]; s4.mt4ClosedSince = () => [];
+  const b4 = fakeBridge(s4); await autoRun({ market: 'TASE', out, alerts }, { store: s4, mt4: b4, ask, runRound, now: NOW, log: () => {} });
+  assert.equal(b4.approved[0].riskPct, AUTO.riskPct.value / 2);
 });
 
 test('autoRun: no order over the AI budget, without Claude, on a debate that disagrees, or on a big order', async () => {
