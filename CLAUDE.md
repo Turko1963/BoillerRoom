@@ -124,6 +124,15 @@ Keep that contract. If you change the shape of the round, update the frontend in
   writes `data/watchdog.json`, shown in the room). The running record (no end date): `trialReport()` (setting `auto.trial`; tables `mt4_equity`, `mt4_closed`,
   append-only; EA 1.06 reports closed trades), `GET /api/mt4/trial`. Owner decisions in `server/engine/owner-decisions.json` are applied once at start-up (`applyOwnerDecisions`, ids in `auto.decisions`). `test/autotrade.test.js`.
 
+## Reporting to the owner (his request, 2026-12-18: "keep it this way")
+
+When the owner asks what happened (today, this morning, Wall Street), answer in Hebrew, short, in this order:
+one line verdict first (orders sent or not); then per market with Israel times: the scan (names scanned, alerts and their
+names), the AI review (how many up for a debate, cost), each debate's outcome per name and what was sent or skipped and why;
+then "general state": equity, open positions, MT4 connected and AutoTrading, watchdog, AI spend today; then open problems
+(e.g. Colmex error 131 on Tel Aviv) and what is next (the next scan's time). Facts come from a read-only check by the
+server session, never guessed.
+
 ## Running in a Claude Code cloud session
 
 Outbound HTTPS goes through a proxy there, and Node's fetch only uses it with `NODE_USE_ENV_PROXY=1`:
