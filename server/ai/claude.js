@@ -14,7 +14,7 @@ const getClient = () => (client ??= new Anthropic({ timeout: 120e3, maxRetries: 
  * One structured call. Returns the parsed JSON object.
  * effort: 'low' for the desks (quick reads), 'medium' for the debate and the memo.
  */
-export async function ask({ system, prompt, schema, effort = 'low', maxTokens = 16000, model: m = model() }) {
+export async function ask({ system, prompt, schema, effort = 'low', maxTokens = 16000, model: m = model(), timeout = null }) {
   const res = await getClient().beta.messages.create({
     model: m,
     max_tokens: maxTokens,
@@ -24,7 +24,7 @@ export async function ask({ system, prompt, schema, effort = 'low', maxTokens = 
     // if a safety classifier declines, the API retries on a fallback model in the same call
     betas: ['server-side-fallback-2026-07-01'],
     fallbacks: 'default'
-  });
+  }, timeout ? { timeout } : undefined);
   if (res.stop_reason === 'refusal') throw new Error(`Claude declined (${res.stop_details?.category || 'refusal'})`);
   if (res.stop_reason === 'max_tokens') throw new Error('Claude ran out of output tokens');
   const text = res.content.filter(b => b.type === 'text').map(b => b.text).join('');

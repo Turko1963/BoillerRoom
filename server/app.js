@@ -31,6 +31,9 @@ import { estimate as reviewEstimate, reviewScan, logReview, reviewStats, REVIEW,
 import * as geminiAi from './ai/gemini.js';
 import { autoRun, autoStatus, trialReport, AUTO } from './engine/autotrade.js';
 import { funnelStats } from './engine/funnel.js';
+import { chiefReview } from './engine/chief.js';
+import { lessonsFor, writeLessons, weeklyReview } from './engine/learn.js';
+import { budget as aiBudget } from './engine/aibudget.js';
 
 const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 // The room is served only behind a session, so it lives outside public/.
@@ -475,8 +478,24 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
   // the auto-trader (server/engine/autotrade.js): run by the clock after each open scan (server/index.js), never by the room
   const askNow = () => reviewAsk || (claudeAi.ready() ? claudeAi.ask : null);
   app.locals.autoRun = scanned => autoRun(scanned, { store, mt4, ask: askNow(), fxFor: r => mt4Fx(r),
-    runRound: brief => runRound({ brief, mode: 'trader', brain: 'rules', member: 'auto' }) });
+    runRound: (brief, brain = 'rules') => runRound({ brief, mode: 'trader', brain, member: 'auto' }),
+    // the AI desks for Tel Aviv: both models when both are set up, else the one that is; the chief needs Claude
+    aiBrain: () => { if (market.name === 'demo') return null; const b = brains(); return ['both', 'claude', 'gemini'].find(id => b.find(x => x.id === id)?.ready) || null; },
+    chief: askNow() && market.name !== 'demo' ? round => chiefReview(round, { ask: askNow(), lessons: lessonsFor(store), stats: funnelStats(store.funnelRows('0000')).filter(s => s.stage === 'chief' || s.stage === 'order') }) : null });
   api.get('/mt4/auto', mt4On, (req, res) => res.json({ ...autoStatus(store, mt4), watchdog: watchdogNow(), trial: trialReport(store, mt4) }));
+  // the machine's notebook (learn.js): a lesson per closed BackStage trade, and once a week the whole record to the
+  // strongest model. Both inside the AI budget; the weekly proposals are text for the owner, nothing is changed by them.
+  const roundOfTrade = t => { const id = /BS:(\w+)/.exec(t.comment || '')?.[1] || (store.setting('mt4.manage.map') || {})[t.ticket], k = id && store.mt4Ticket(id); return k ? store.getRound(k.roundId) : null; };
+  app.locals.learn = async ({ weekly = false, now = Date.now() } = {}) => {
+    const ask = askNow(); if (!ask || !mt4 || !autoStatus(store, mt4, now).on) return { written: 0 };
+    const out = await writeLessons({ store, ask, trades: store.mt4ClosedSince(0), roundFor: roundOfTrade, now });
+    if (weekly) { const st = ruleStats(store.gradedSignals());
+      out.weekly = await weeklyReview({ store, ask, now, record: { asOf: new Date(now).toISOString(), trial: trialReport(store, mt4, now), brake: autoStatus(store, mt4, now).brake, funnel: funnelStats(store.funnelRows('0000')),
+        rules: st, demoted: Object.keys(demotedRules(st)), lessons: lessonsFor(store, 30), chief: store.aiNotes('chief', 30).map(n => ({ at: n.at, symbol: n.symbol, ...n.body })), aiSpend: aiBudget(store, now) } }); }
+    return out;
+  };
+  api.get('/mt4/learn', mt4On, (req, res) => res.set('Cache-Control', 'no-store').json({ budget: aiBudget(store), spend: store.aiSpendRows(new Date().toISOString().slice(0, 7) + '-01').slice(-50).reverse(),
+    lessons: store.aiNotes('lesson', 20), chief: store.aiNotes('chief', 20), weekly: store.aiNotes('weekly', 4) }));
   api.get('/mt4/trial', mt4On, (req, res) => res.json(trialReport(store, mt4)));
   // the auto-trader's funnel: per market and stage, the names passed and dropped and how each group did 10 sessions later
   api.get('/mt4/funnel', (req, res) => { const since = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.since || '')) ? String(req.query.since) : '0000';

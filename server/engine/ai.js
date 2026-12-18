@@ -25,7 +25,7 @@ export function brains() {
 function firstOf(ps) {
   return {
     id: 'both', label: ps.map(p => p.label).join(' + '), model: () => ps.map(p => p.model()).join(' + '),
-    async ask(args) { let err; for (const p of ps) { try { return await p.ask(args); } catch (e) { err = Object.assign(e, { by: p }); } } throw err; },
+    async ask(args) { let err; for (const p of ps) { try { return { ...(await p.ask(args)), by: p.id }; } catch (e) { err = Object.assign(e, { by: p }); } } throw err; },
     describe: e => (e.by || ps[0]).describe(e)
   };
 }
@@ -202,7 +202,10 @@ export async function think({ brain, x, R, mode, brief }) {
   const PS = brain === 'both' ? [PROVIDERS.claude, PROVIDERS.gemini] : [PROVIDERS[brain]];
   const P = PS.length > 1 ? firstOf(PS) : PS[0];
   const meta = { id: brain, label: P.label, model: P.model(), steps: [], fallbacks: [], usage: { input: 0, output: 0 } };
-  const add = u => { meta.usage.input += u?.input || 0; meta.usage.output += u?.output || 0; };
+  // per provider too (usageBy), so the round's cost can be priced model by model (server/engine/aibudget.js)
+  meta.usageBy = {};
+  const add = (u, by = P.id) => { meta.usage.input += u?.input || 0; meta.usage.output += u?.output || 0;
+    const b = (meta.usageBy[by] ||= { input: 0, output: 0 }); b.input += u?.input || 0; b.output += u?.output || 0; };
   const t0 = Date.now();
   // the rules reports as they were, for the fact-checker to fall back on
   const rules = Object.fromEntries(RING.map(id => [id, { findings: [...R[id].findings] }]));
@@ -215,7 +218,7 @@ export async function think({ brain, x, R, mode, brief }) {
     await Promise.all(PS.map(async p => {
       try {
         const res = await p.ask({ system: deskSystem(id), effort: 'low', schema: DESK_SCHEMA, prompt });
-        add(res.usage); models[p.id] = res.model || p.model();
+        add(res.usage, p.id); models[p.id] = res.model || p.model();
         views.push({ p, v: cleanDesk(res.data, rep) });
       } catch (e) { meta.lastError = p.describe(e); meta.fallbacks.push(`${AG[id].name}: ${meta.lastError}`); }
     }));
@@ -226,6 +229,7 @@ export async function think({ brain, x, R, mode, brief }) {
     rep.work = [`Reading the data with ${views.map(v => v.p.label).join(' and ')}`, ...rep.work.slice(1, 3), 'Writing the view'];
   }));
   meta.model = PS.map(p => models[p.id] || p.model()).join(' + ');
+  meta.models = { ...models };
   if (PS.length > 1) {
     const both = RING.filter(id => R[id].agree != null);
     meta.agreement = { both: both.length, agree: both.filter(id => R[id].agree).length };
@@ -240,7 +244,7 @@ export async function think({ brain, x, R, mode, brief }) {
     const res = await P.ask({ effort: 'low', schema: FACT_SCHEMA,
       system: 'You are the fact-checker on a trading floor. For each desk you get its three findings and the data it was given. A finding is supported only if every number and fact in it appears in, or follows directly from, that desk\'s data. Report only the findings that are not supported. Be strict about numbers, dates and names; do not judge opinions.',
       prompt: JSON.stringify(items) });
-    add(res.usage);
+    add(res.usage, res.by || P.id);
     let fixed = 0, replaced = 0;
     for (const c of res.data?.checks || []) {
       const rep = R[c.desk], i = +c.index;
@@ -266,7 +270,7 @@ One exchange must be a devil's advocate: a desk on the side with fewer votes (or
 Use only facts that appear in the reports.`,
       prompt: `${ctxLine(x, mode)}\nThe brief: "${brief.trim()}"${x.baseRate ? `\nBase rate from price history: ${x.baseRate.text}` : ''}\n\nThe seven reports:\n${JSON.stringify(reports)}\n\nWrite the debate as JSON.`
     });
-    add(res.usage);
+    add(res.usage, res.by || P.id);
     plan = cleanPlan(res.data);
     if (!plan.length) { plan = null; meta.fallbacks.push('Debate: no usable exchanges, used the scripted debate'); }
   } catch (e) { meta.fallbacks.push(`Debate: ${P.describe(e)}, used the scripted debate`); }
@@ -281,7 +285,7 @@ Use only facts that appear in the reports.`,
         system: `You are the Floor Manager on Boiler Room. The desks have reported, debated and voted, and the call is already made by the weighted vote. Explain the decision to the portfolio manager in 2 to 4 plain sentences: the call, the strongest argument for it, the main dissent or risk, and what would change your mind. Do not change the call or invent numbers.`,
         prompt: `${ctxLine(x, mode)}\nThe brief: "${brief.trim()}"\nCall: ${c.callLabel} at ${c.conv}% conviction. Votes: ${c.tally.bull} buy, ${c.tally.neutral} hold, ${c.tally.bear} ${c.sell}.\nTicket: ${JSON.stringify(c.ticket)}\nMarket backdrop and events (already reflected in size and thresholds): ${JSON.stringify(c.backdrop || null)}${meta.agreement ? `\nClaude and Gemini agreed on ${meta.agreement.agree} of the ${meta.agreement.both} desks they both read; say so in one short clause.` : ''}\nWhat the debate changed: ${JSON.stringify(c.changes)}\nFinal reports:\n${JSON.stringify(RING.map(id => ({ desk: AG[id].name, stance: LAB[c.R[id].stance], confidence: c.R[id].conf, headline: c.R[id].headline, findings: c.R[id].findings })))}\n\nWrite the memo as JSON.`
       });
-      add(res.usage);
+      add(res.usage, res.by || P.id);
       if (res.data.why?.trim()) c.why = res.data.why.trim();
     } catch (e) { meta.fallbacks.push(`Memo: ${P.describe(e)}, used the standard memo`); }
     meta.steps.push(`memo in ${((Date.now() - t2) / 1000).toFixed(1)}s`);

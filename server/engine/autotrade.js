@@ -8,6 +8,8 @@ import { estimate, reviewScan, logReview } from './scanreview.js';
 import { sideOf } from './scanplus.js';
 import { logFunnel } from './funnel.js';
 import { throttle } from './throttle.js';
+import { canSpend, charge, roundUsd, usdOf, budget } from './aibudget.js';
+import { CHIEF } from './chief.js';
 
 export const AUTO = {
   riskPct: { value: 0.5, why: 'Risk per automatic order: 0.5% of equity to the stop (half of a hand-approved order).' },
@@ -16,6 +18,8 @@ export const AUTO = {
   dayLossPct: { value: 2, why: 'No new order once equity is 2% under the day\'s first reading.' },
   maxNotionalPct: { value: 20, why: 'One order\'s value at most 20% of equity: small positions even when the stop is close.' },
   us: { value: { riskPct: 2, stopAtr: 1, maxMarginPct: 10, maxNotionalPct: 100 }, why: 'Wall Street (the owner\'s decision, 2026-12-18): Colmex\'s smallest US order is 10 shares, so 2% risk to a stop 1 ATR away, and the margin (not the value) at most 10% of equity.' },
+  aiMarkets: { value: ['TASE'], why: 'Where the AI desks (Claude + Gemini) and the chief decide instead of the Rules debate: Tel Aviv, where the measured edge is. Wall Street stays on rules.' },
+  aiRoundEstUsd: { value: 0.3, why: 'What one AI debate is assumed to cost before it runs (the real cost is written after): about 26,000 tokens in and 4,600 out on the saved rounds.' },
   aiUsdPerDay: { value: 1, why: 'Paid AI calls (the scan reviews) at most $1 a day, at list prices, automatic and by click together.' }
 };
 const V = k => AUTO[k].value;
@@ -66,7 +70,7 @@ export const pickNames = (alerts, review) => {
  * One market's open: review (if the AI budget allows), then up to the limits, a Rules debate and an approval per name.
  * deps: { store, mt4, ask, runRound(brief) -> saved round, fxFor(round) -> fx, log, now }. Returns what it did, per name.
  */
-export async function autoRun({ market, out, alerts }, { store, mt4, ask, runRound, fxFor = async () => null, log = console.log, now = Date.now() }) {
+export async function autoRun({ market, out, alerts }, { store, mt4, ask, runRound, aiBrain = () => null, chief = null, fxFor = async () => null, log = console.log, now = Date.now() }) {
   const t0 = Date.now(), done = [], note = (symbol, what, extra = {}) => { const e = { at: new Date(now).toISOString(), market, symbol, what, ...extra }; done.push(e); log(`[auto] ${market} ${symbol || '-'}: ${what}`); };
   const finish = () => { store.setSetting('auto.log', [...(store.setting('auto.log') || []), ...done].slice(-100)); return done; };
   const auto = store.setting('auto'), mt = mt4?.settings?.() || {};
@@ -113,12 +117,28 @@ export async function autoRun({ market, out, alerts }, { store, mt4, ask, runRou
     if (!g.ok) { note(a.symbol, 'stopped: ' + g.why.join(' ')); break; }
     if (held.has(a.colmex) || day.trades.some(t => t.symbol === a.symbol)) { note(a.symbol, 'skipped: already held or traded today'); continue; }
     let round;
-    try { round = await runRound(`Is ${a.symbol} a trade right now?`); } catch (e) { note(a.symbol, 'skipped: the debate failed (' + String(e.message).slice(0, 120) + ')'); continue; }
+    // Tel Aviv: the AI desks (both models when both are set up) inside the AI budget; otherwise, and on Wall Street, the Rules debate
+    const brain = V('aiMarkets').includes(market) && aiBrain() && canSpend(store, V('aiRoundEstUsd'), now) ? aiBrain() : 'rules';
+    try { round = await runRound(`Is ${a.symbol} a trade right now?`, brain);
+      if (brain !== 'rules' && round.brain && round.brain.id !== 'rules') { const usd = roundUsd(round.brain); charge(store, { purpose: 'debate', ref: round.id, model: round.brain.model, usage: round.brain.usage, usd, now });
+        note(a.symbol, `AI debate (${round.brain.model}): $${usd}${round.brain.fallbacks?.length ? ', ' + round.brain.fallbacks.length + ' step(s) fell back to rules' : ''}`, { roundId: round.id, usd }); }
+    } catch (e) { note(a.symbol, 'skipped: the debate failed (' + String(e.message).slice(0, 120) + ')'); continue; }
     const want = a.side === 'short' ? 'sell' : 'buy';
     F('debate', a.symbol, round.tradePlan?.side === want, `${round.direction || 'no trade'} at ${round.vote?.score ?? round.net ?? '?'}${round.vote?.overrides?.length ? ': ' + round.vote.overrides.map(o => o.why).join(' ') : ''}`);
     // the plan's own warning: no new trade this close to an earnings report (the tested rule; a gap ignores the stop)
     const earn = (round.tradePlan?.warnings || []).find(w => w.id === 'earnings');
     if (round.tradePlan?.side === want && earn) { F('order', a.symbol, false, 'earnings in ' + earn.days + ' days'); note(a.symbol, `skipped: an earnings report in ${earn.days} day(s): no new trade this close to it`, { roundId: round.id }); continue; }
+    // paperSize: what conviction-based sizing would have done (on paper only: the real order keeps the fixed risk)
+    // the chief (chief.js): the strongest model reads the whole case and may only say "pass"; graded as its own funnel stage
+    if (round.tradePlan?.side === want && V('aiMarkets').includes(market) && chief && canSpend(store, CHIEF.estUsd, now)) {
+      try { const v = await chief(round), usd = usdOf(v.usage, v.model);
+        charge(store, { purpose: 'chief', ref: round.id, model: v.model, usage: v.usage, usd, now });
+        store.aiNote?.({ at: new Date(now).toISOString(), kind: 'chief', ref: round.id, market, symbol: a.symbol, model: v.model, body: { verdict: v.verdict, probability: v.probability, paperSize: v.probability >= 65 ? 1.5 : v.probability >= 58 ? 1 : 0.5, thesis: v.thesis, missed: v.missed, kill: v.kill, why: v.why } });
+        F('chief', a.symbol, v.verdict === 'go', `${v.verdict} at ${v.probability}%: ${v.why}`);
+        note(a.symbol, `chief (${v.model}): ${v.verdict} at ${v.probability}%, $${usd}: ${v.why}`, { roundId: round.id, usd });
+        if (v.verdict !== 'go') { note(a.symbol, 'skipped: the chief passed on it', { roundId: round.id }); continue; }
+      } catch (e) { note(a.symbol, 'the chief did not answer (' + String(e.message).slice(0, 100) + '): the desks\' vote stands', { roundId: round.id }); }
+    }
     if (round.tradePlan?.side !== want) { note(a.symbol, `skipped: the Rules debate said ${round.direction || round.ticket?.side || 'no trade'}, not ${a.side}`, { roundId: round.id }); continue; }
     // Wall Street: the tighter stop (AUTO.us.stopAtr, as the scan's fit measured it) and its own risk
     const us = market === 'US', U = V('us'), risk = us ? +(U.riskPct * th.mult).toFixed(3) : th.riskPct, cap = us ? risk : 0;
@@ -154,7 +174,7 @@ export function autoStatus(store, mt4, now = Date.now()) {
   const d = day?.date === today ? day : { date: today, equity: null, trades: [] };
   return { on: !!store.setting('auto')?.on, since: store.setting('auto') || null, brake: store.setting('throttle.state') || null, ladder: store.setting('throttle.ladder')?.on === true, limits: Object.fromEntries(Object.entries(AUTO).map(([k, v]) => [k, v.value])),
     today: { trades: d.trades, equityStart: d.equity }, open: Number.isFinite(term?.openOrders) ? term.openOrders : null,
-    ai: { spent: r2(store.scanReviewSpendSince(today)), cap: V('aiUsdPerDay') }, gate: gate({ auto: store.setting('auto'), live: mt.live, kill: mt.kill, terminal: term, day: d }),
+    ai: { spent: r2(store.scanReviewSpendSince(today)), cap: V('aiUsdPerDay'), budget: budget(store, now) }, gate: gate({ auto: store.setting('auto'), live: mt.live, kill: mt.kill, terminal: term, day: d }),
     log: (store.setting('auto.log') || []).slice(-20) };
 }
 

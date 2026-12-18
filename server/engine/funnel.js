@@ -5,7 +5,7 @@
 // whether a stage drops names that would have paid (too strict) or saves money (right). Append-only; no AI, no paid source.
 import { excessOf } from './scoreboard.js';
 
-export const FUNNEL = { horizon: 10, minSample: 20, stages: ['setup', 'review', 'debate', 'order'] };
+export const FUNNEL = { horizon: 10, minSample: 20, stages: ['setup', 'review', 'debate', 'chief', 'order'] };
 export const BENCH = { US: 'SPY', TASE: 'TA35.TA' };
 const DAY = 864e5, dateOf = t => new Date(t).toISOString().slice(0, 10), r2 = v => (v == null ? null : +(+v).toFixed(2));
 

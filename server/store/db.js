@@ -264,6 +264,14 @@ export function openStore(path) {
     CREATE TRIGGER IF NOT EXISTS mt4_closed_no_delete BEFORE DELETE ON mt4_closed BEGIN SELECT RAISE(ABORT, 'written once'); END;
     -- the auto-trader's funnel (the owner's decision, 2026-12-19): every name with an allowed setup, at each stage it reached,
     -- passed or dropped with the reason, graded 10 sessions later against its benchmark. Written once, never changed.
+    CREATE TABLE IF NOT EXISTS ai_spend (
+      id INTEGER PRIMARY KEY, at TEXT NOT NULL, purpose TEXT NOT NULL, ref TEXT, model TEXT, input INTEGER, output INTEGER, usd REAL NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS ai_spend_no_update BEFORE UPDATE ON ai_spend BEGIN SELECT RAISE(ABORT, 'written once'); END;
+    CREATE TRIGGER IF NOT EXISTS ai_spend_no_delete BEFORE DELETE ON ai_spend BEGIN SELECT RAISE(ABORT, 'written once'); END;
+    CREATE TABLE IF NOT EXISTS ai_notes (
+      id INTEGER PRIMARY KEY, at TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT, market TEXT, symbol TEXT, model TEXT, body TEXT NOT NULL, UNIQUE(kind, ref));
+    CREATE TRIGGER IF NOT EXISTS ai_notes_no_update BEFORE UPDATE ON ai_notes BEGIN SELECT RAISE(ABORT, 'written once'); END;
+    CREATE TRIGGER IF NOT EXISTS ai_notes_no_delete BEFORE DELETE ON ai_notes BEGIN SELECT RAISE(ABORT, 'written once'); END;
     CREATE TABLE IF NOT EXISTS auto_funnel (
       id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, date TEXT NOT NULL, market TEXT NOT NULL, symbol TEXT NOT NULL, side TEXT NOT NULL,
       stage TEXT NOT NULL, passed INTEGER NOT NULL, reason TEXT, price REAL NOT NULL, benchmark TEXT, UNIQUE (date, symbol, stage)
@@ -474,6 +482,14 @@ export function openStore(path) {
     mt4Tickets: (limit = 50) => db.prepare('SELECT id FROM mt4_tickets ORDER BY created_at DESC LIMIT ?').all(limit).map(r => r.id),
     // one row per step; a second claim, submission, result, fill or review of the same ticket is refused (returns false)
     mt4Event: e => { try { db.prepare('INSERT INTO mt4_events (ticket_id, kind, instance, at, data) VALUES (?, ?, ?, ?, ?)').run(e.ticketId, e.kind, e.instance || null, e.at, JSON.stringify(e.data || {})); return true; } catch (x) { if (/UNIQUE/.test(x.message)) return false; throw x; } },
+    // every paid AI call outside the scan reviews (which keep their own table): the debates, the chief, the lessons, the weekly review
+    aiSpend: r => db.prepare('INSERT INTO ai_spend (at, purpose, ref, model, input, output, usd) VALUES (?, ?, ?, ?, ?, ?, ?)').run(r.at, r.purpose, r.ref ?? null, r.model ?? null, r.input ?? null, r.output ?? null, r.usd).changes > 0,
+    aiSpendSince: since => db.prepare('SELECT COALESCE(SUM(usd), 0) AS s FROM ai_spend WHERE at >= ?').get(since).s,
+    aiSpendRows: since => db.prepare('SELECT at, purpose, ref, model, input, output, usd FROM ai_spend WHERE at >= ? ORDER BY id').all(since),
+    // what the AI wrote and the machine keeps: the chief's verdicts, a lesson per closed trade, the weekly review (kind, ref unique)
+    aiNote: n => db.prepare('INSERT OR IGNORE INTO ai_notes (at, kind, ref, market, symbol, model, body) VALUES (?, ?, ?, ?, ?, ?, ?)').run(n.at, n.kind, n.ref ?? null, n.market ?? null, n.symbol ?? null, n.model ?? null, JSON.stringify(n.body)).changes > 0,
+    aiNotes: (kind, limit = 20) => db.prepare('SELECT * FROM ai_notes WHERE kind = ? ORDER BY id DESC LIMIT ?').all(kind, limit).map(r => ({ ...r, body: JSON.parse(r.body) })),
+    aiNoteRefs: kind => new Set(db.prepare('SELECT ref FROM ai_notes WHERE kind = ?').all(kind).map(r => r.ref)),
     funnelLog: f => db.prepare('INSERT OR IGNORE INTO auto_funnel (at, date, market, symbol, side, stage, passed, reason, price, benchmark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(f.at, f.date, f.market, f.symbol, f.side, f.stage, f.passed ? 1 : 0, f.reason ?? null, f.price, f.benchmark ?? null).changes > 0,
     funnelUngraded: before => db.prepare('SELECT f.* FROM auto_funnel f LEFT JOIN auto_funnel_outcomes o ON o.funnel_id = f.id WHERE o.funnel_id IS NULL AND f.date <= ? ORDER BY f.id').all(before),

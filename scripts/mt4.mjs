@@ -92,6 +92,9 @@ try {
     if (!process.env.MT4_TICKET_KEY) { console.log('MT4_TICKET_KEY is not set here (run it where .env is loaded)'); process.exit(1); }
     const br = createMt4Bridge({ store, secrets: { ticketKey: process.env.MT4_TICKET_KEY } });
     console.log(JSON.stringify(br.command({ ticket: a, kind: cmd, level: b != null ? +b : null, why: 'the owner, from the terminal' })));
+  } else if (cmd === 'learn') {
+    const { budget } = await import('../server/engine/aibudget.js');
+    console.log(JSON.stringify({ budget: budget(store), lessons: store.aiNotes('lesson', 10), chief: store.aiNotes('chief', 10), weekly: store.aiNotes('weekly', 2) }, null, 2));
   } else if (cmd === 'funnel') {
     const { funnelStats } = await import('../server/engine/funnel.js'), rows = store.funnelRows(a || '0000');
     console.log(JSON.stringify({ rows: rows.length, stats: funnelStats(rows) }, null, 2));
