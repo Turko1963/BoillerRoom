@@ -98,7 +98,7 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
   app.use((req, res, next) => { if (req.secure) res.set('Strict-Transport-Security', 'max-age=31536000'); next(); });
   if (password) app.use(passwordGate(password));
   // the MT4 EA's report carries the specs of every mapped symbol (over a hundred Colmex shares): a larger limit for its routes only
-  const smallJson = express.json({ limit: '16kb' }), eaJson = express.json({ limit: '512kb' });
+  const smallJson = express.json({ limit: '16kb' }), eaJson = express.json({ limit: '2mb' });
   app.use((req, res, next) => (req.path.startsWith('/api/mt4/ea/') ? eaJson : smallJson)(req, res, next));
 
   const auth = createAuth({ store, ...(code !== undefined ? { code } : {}) });
@@ -161,6 +161,14 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
       if (!str(b.id)) return res.status(400).json({ error: 'id is required' });
       const r = mt4.managed({ instance: str(b.instance) ? b.instance : null, id: b.id, ok: b.ok === true, error: n(b.error), message: typeof b.message === 'string' ? b.message.slice(0, 200) : null, newTicket: n(b.newTicket) });
       res.status(r.ok ? 200 : 409).json(r); });
+    // EA 1.08: the broker's candles ([t, o, h, l, c, v], t in UTC seconds) and its symbol list ([name, description, currency, mode])
+    ea.post('/bars', (req, res) => { const b = req.body || {}, n = v => typeof v === 'number' && Number.isFinite(v);
+      if (!str(b.symbol) || ![1, 5, 15, 30, 60, 240, 1440, 10080].includes(b.tf) || !Array.isArray(b.bars) || b.bars.length > 1000) return res.status(400).json({ error: 'symbol, tf and at most 1000 bars are required' });
+      const bars = b.bars.filter(x => Array.isArray(x) && x.length === 6 && x.every(n)).map(x => x.slice(0, 6));
+      res.json(mt4.barsIn({ symbol: b.symbol, tf: b.tf, have: Number.isInteger(b.have) ? b.have : null, bars })); });
+    ea.post('/catalog', (req, res) => { const b = req.body || {}, s = v => (typeof v === 'string' ? v.slice(0, 60) : '');
+      if (!Array.isArray(b.symbols) || b.symbols.length > 6000) return res.status(400).json({ error: 'at most 6000 symbols' });
+      res.json(mt4.catalogIn({ symbols: b.symbols.filter(x => Array.isArray(x) && str(x[0])).map(x => [x[0], s(x[1]), s(x[2]), s(x[3])]) })); });
     ea.post('/refused', (req, res) => { const r = mt4.refused({ ticketId: String(req.body?.ticketId || ''), instance: req.body?.instance, reason: req.body?.reason }); res.status(r.ok ? 200 : 409).json(r); });
     ea.post('/result', (req, res) => { const b = req.body || {}, n = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
       const r = mt4.result({ ticketId: String(b.ticketId || ''), instance: b.instance, outcome: b.outcome, brokerTicket: n(b.brokerTicket), orderType: str(b.orderType) ? b.orderType : null, openPrice: n(b.openPrice), lots: n(b.lots),

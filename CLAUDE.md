@@ -131,9 +131,13 @@ Keep that contract. If you change the shape of the round, update the frontend in
   `POST /api/mt4/ea/managed` records each as a `manage` event. Half that would break the broker's minimum (Colmex US 10
   shares) is skipped and the whole position trails. Earnings are not used here. EA 1.07 also sends `diag` with `submitting`
   and `ErrorDescription()` with a rejection. `test/mt4manage.test.js`.
-  EA 1.07 is meant to be the last EA: every decision lives in BackStage, the EA only verifies and runs signed orders and actions
-  (`stop` tighter only, `target`, `partial`, `close`). The owner's own commands: `mt4.command()` (setting `mt4.manage.manual`,
-  valid 10 min), `npm run mt4 -- close <ticket> | stop <ticket> <price> | target <ticket> <price>`. New rules = server code only.
+  EA 1.08 is meant to be the last EA: every decision lives in BackStage, the EA only verifies and runs signed orders (market;
+  LIMIT/STOP with canonical `v2|...` carrying `price`) and actions (`stop` tighter only, `target`, `partial`, `close`, `cancel` for
+  pending), and sends the broker's candles (`wantBars`/`bars`, POST `/ea/bars`) and symbol list (`wantCatalog`, POST `/ea/catalog`,
+  setting `mt4.catalog`) on request. The owner's hard caps are EA inputs only (MaxRiskPct, MaxMarginPct, MaxBackStageOrders,
+  MaxDailyLossPct): the server cannot pass them. The owner's commands: `mt4.command()` (setting `mt4.manage.manual`, valid 10 min),
+  `npm run mt4 -- close|stop|target|cancel|bars|catalog`. New rules = server code only. `test/mq4syntax.test.js` checks the EA's
+  syntax (strings, brackets, our functions defined, version) since MetaEditor is not available here.
 
 - Funnel log (the owner's "very important for learning", 2026-12-19): `server/engine/funnel.js` (`logFunnel`, `gradeFunnel`,
   `funnelStats`), tables `auto_funnel` and `auto_funnel_outcomes` (append-only). autoRun logs every name at each stage (setup,

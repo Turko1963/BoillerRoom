@@ -27,7 +27,9 @@ const T = k => MT4[k].value;
 const SIDE = { buy: 'BUY', sell: 'SELL' };
 
 // the canonical string the ticket's signature covers: the EA rebuilds it from the strings it receives, byte for byte
-export const canonical = t => ['v1', t.id, t.login, t.server, t.symbol, t.side, t.type, t.lots, t.deviation, t.sl, t.tp, t.expires, t.magic].join('|');
+// v2 (EA 1.08): a pending order (type LIMIT or STOP) also signs its entry price
+export const canonical = t => t.v === '2' ? ['v2', t.id, t.login, t.server, t.symbol, t.side, t.type, t.lots, t.price, t.deviation, t.sl, t.tp, t.expires, t.magic].join('|')
+  : ['v1', t.id, t.login, t.server, t.symbol, t.side, t.type, t.lots, t.deviation, t.sl, t.tp, t.expires, t.magic].join('|');
 export const sign = (key, t) => createHmac('sha256', key).update(canonical(t)).digest('hex');
 // a protective action for an open position (the position manager, EA 1.07): its own canonical form, signed with the same key
 export const manageCanonical = a => ['m1', a.id, a.ticket, a.kind, a.sl, a.lots, a.fromLots, a.expires].join('|');
@@ -206,7 +208,9 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
       // EA 1.07: the position manager's protective actions, signed, each valid 2 minutes and executed once
       const M = store.setting('mt4.manage') || {}, done = new Set((store.setting('mt4.manage.done') || []).map(d => d.id));
       const manage = [...(M.pending || []), ...(store.setting('mt4.manage.manual') || [])].filter(a => a.expires > Math.floor(now() / 1000) && !done.has(a.id)).map(({ id, ticket, kind, sl, lots, fromLots, expires, signature }) => ({ id, ticket, kind, sl, lots, fromLots, expires, signature }));
-      return { serverTime: Math.floor(now() / 1000), kill: S.kill(), live: S.live(), wanted: wanted(), search: store.setting('mt4.search') || [], inflight, manage };
+      // EA 1.08: the broker's candles BackStage asked for (each until delivered, at most 10 minutes), and the symbol list
+      const bars = (store.setting('mt4.bars.wanted') || []).filter(q => now() - q.at < 10 * 60e3).slice(0, 5).map(({ symbol, tf, count }) => ({ symbol, tf, count }));
+      return { serverTime: Math.floor(now() / 1000), kill: S.kill(), live: S.live(), wanted: wanted(), search: store.setting('mt4.search') || [], inflight, manage, bars, catalog: store.setting('mt4.catalog.wanted') === true };
     },
     /** At most one ticket, claimed once ever, for the allowlisted account that matches it. */
     next({ instance, login, server }) {
@@ -276,6 +280,31 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
       for (const a of pending) say(`[mt4] manage #${a.ticket} (${a.bsId}): ${a.kind}${a.sl ? ' stop ' + a.sl : ''}${a.lots ? ' ' + a.lots + ' lots' : ''}: ${a.why}`);
       return { pending, notes };
     },
+    /** EA 1.08: ask the EA for the broker's candles (tf in minutes: 1, 5, 15, 30, 60, 240, 1440, 10080; at most 1000). */
+    wantBars({ symbol, tf = 1440, count = 300 }) {
+      if (![1, 5, 15, 30, 60, 240, 1440, 10080].includes(+tf)) return { ok: false, why: 'tf must be 1, 5, 15, 30, 60, 240, 1440 or 10080 minutes' };
+      const q = { symbol: String(symbol), tf: +tf, count: Math.max(1, Math.min(1000, +count || 300)), at: now() };
+      store.setSetting('mt4.bars.wanted', [...(store.setting('mt4.bars.wanted') || []).filter(x => !(x.symbol === q.symbol && x.tf === q.tf) && now() - x.at < 10 * 60e3), q].slice(-20));
+      return { ok: true };
+    },
+    /** The EA's candles: kept per symbol and timeframe (the latest delivery), and the request done. */
+    barsIn({ symbol, tf, have, bars }) {
+      store.setSetting(`mt4.bars:${symbol}:${tf}`, { at: new Date(now()).toISOString(), have, bars });
+      store.setSetting('mt4.bars.wanted', (store.setting('mt4.bars.wanted') || []).filter(x => !(x.symbol === symbol && x.tf === tf)));
+      return { ok: true, n: bars.length };
+    },
+    /** The candles last delivered: [{ t (ms, UTC), o, h, l, c, v }], oldest first, or null. */
+    bars(symbol, tf = 1440) {
+      const r = store.setting(`mt4.bars:${symbol}:${tf}`);
+      return r ? { at: r.at, have: r.have, bars: r.bars.map(([t, o, h, l, c, v]) => ({ t: t * 1000, o, h, l, c, v })) } : null;
+    },
+    wantCatalog() { store.setSetting('mt4.catalog.wanted', true); return { ok: true }; },
+    catalogIn({ symbols }) {
+      store.setSetting('mt4.catalog', { at: new Date(now()).toISOString(), symbols: symbols.map(([name, description, currency, tradeMode]) => ({ name, description, currency, tradeMode })) });
+      store.setSetting('mt4.catalog.wanted', false);
+      log(`[mt4] the broker's symbol list: ${symbols.length} symbols`);
+      return { ok: true, n: symbols.length };
+    },
     /**
      * The owner's own command for an open BackStage position, from the server (npm run mt4 -- close|stop|target, or an owner
      * decision in code): signed like the manager's, valid 10 minutes. The EA still refuses a wider stop or a bigger size.
@@ -284,10 +313,12 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
       const term = store.setting('mt4.terminal'), p = (term?.positions || []).find(x => x.ticket === +ticket && x.magic === magic);
       if (!key) return { ok: false, why: 'no ticket key' };
       if (!p) return { ok: false, why: `no open BackStage position #${ticket} in the terminal's last report` };
-      if (!['close', 'stop', 'target'].includes(kind)) return { ok: false, why: 'kind must be close, stop or target' };
-      if (kind !== 'close' && !(+level > 0)) return { ok: false, why: 'a price is required' };
+      if (!['close', 'stop', 'target', 'cancel'].includes(kind)) return { ok: false, why: 'kind must be close, stop, target or cancel' };
+      const isPending = !['BUY', 'SELL'].includes(p.type);
+      if (isPending !== (kind === 'cancel')) return { ok: false, why: isPending ? 'a pending order can only be cancelled' : 'an open position is closed, not cancelled' };
+      if (!['close', 'cancel'].includes(kind) && !(+level > 0)) return { ok: false, why: 'a price is required' };
       const d = term.specs?.[p.symbol]?.digits ?? 4, bsId = (/BS:([0-9a-f]{12})/.exec(p.comment || '') || [])[1] || null;
-      const x = { id: randomBytes(6).toString('hex'), ticket: String(p.ticket), kind, sl: kind === 'close' ? '' : (+level).toFixed(d), lots: kind === 'close' ? String(p.lots) : '', fromLots: '', expires: String(Math.floor(now() / 1000) + 600) };
+      const x = { id: randomBytes(6).toString('hex'), ticket: String(p.ticket), kind, sl: ['close', 'cancel'].includes(kind) ? '' : (+level).toFixed(d), lots: kind === 'close' ? String(p.lots) : '', fromLots: '', expires: String(Math.floor(now() / 1000) + 600) };
       const a = { ...x, expires: +x.expires, signature: signManage(key, x), bsId, why };
       store.setSetting('mt4.manage.manual', [...(store.setting('mt4.manage.manual') || []).filter(m => m.expires > Math.floor(now() / 1000)), a]);
       log(`[mt4] owner command #${p.ticket}: ${kind}${x.sl ? ' ' + x.sl : ''} (${why})`);

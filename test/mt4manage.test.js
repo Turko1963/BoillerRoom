@@ -83,3 +83,29 @@ test('the owner\'s own command (close, stop, target) is signed by the server and
     assert.equal(store.mt4Events('aaaaaaaaaaaa').length, 0, 'no such BackStage ticket stored: nothing to attach');
   } finally { store.close(); }
 });
+
+test('EA 1.08: a pending order signs its price (v2), the broker\'s candles and symbol list come in on request, a pending order is only cancelled', async () => {
+  const { canonical } = await import('../server/broker/mt4.js');
+  const o = { id: 'i', login: '1', server: 'S', symbol: 'X#', side: 'BUY', type: 'MARKET', lots: '10', deviation: '20', sl: '95.00', tp: '111.00', expires: '9', magic: '20261212' };
+  assert.equal(canonical(o), 'v1|i|1|S|X#|BUY|MARKET|10|20|95.00|111.00|9|20261212', 'market orders unchanged');
+  assert.equal(canonical({ ...o, v: '2', type: 'LIMIT', price: '99.50' }), 'v2|i|1|S|X#|BUY|LIMIT|10|99.50|20|95.00|111.00|9|20261212');
+  let clock = at(2); const store = openStore(':memory:');
+  const mt4 = createMt4Bridge({ store, secrets: { eaToken: 'tok-not-a-secret-123', ticketKey: 'key-not-a-secret-123' }, now: () => clock, log: () => {} });
+  const srv = createApp({ store, market: demo, openRoom: true, mt4 }).listen(0); await new Promise(z => srv.once('listening', z));
+  const call = (p, b) => fetch(`http://127.0.0.1:${srv.address().port}/api/mt4/ea${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok-not-a-secret-123' }, body: JSON.stringify(b) }).then(x => x.json());
+  try {
+    assert.equal(mt4.wantBars({ symbol: 'X#', tf: 7 }).ok, false);
+    mt4.wantBars({ symbol: 'X#', tf: 60, count: 2 }); mt4.wantCatalog();
+    const h = { instance: 'ea-1', login: '1', server: 'S', equity: 1000, positions: [pos({}), pos({ ticket: 10, type: 'BUYLIMIT', comment: '' })] };
+    const r = await call('/hello', h);
+    assert.deepEqual(r.bars, [{ symbol: 'X#', tf: 60, count: 2 }]); assert.equal(r.catalog, true);
+    assert.equal((await call('/bars', { instance: 'ea-1', symbol: 'X#', tf: 60, have: 2, bars: [[1, 1, 2, 0.5, 1.5, 10], [3600, 1.5, 2, 1, 1.8, 12]] })).n, 2);
+    assert.deepEqual(mt4.bars('X#', 60).bars[1], { t: 3600e3, o: 1.5, h: 2, l: 1, c: 1.8, v: 12 });
+    assert.equal((await call('/catalog', { instance: 'ea-1', symbols: [['Google#', 'Alphabet', 'USD', 'full'], ['LEUMI#', 'Bank Leumi', 'ILS', 'full']] })).n, 2);
+    const r2 = await call('/hello', h); assert.deepEqual(r2.bars, []); assert.equal(r2.catalog, false, 'each delivered once');
+    assert.equal(mt4.command({ ticket: 10, kind: 'close' }).ok, false, 'a pending order is not closed');
+    assert.equal(mt4.command({ ticket: 9, kind: 'cancel' }).ok, false, 'an open position is not cancelled');
+    const c = mt4.command({ ticket: 10, kind: 'cancel' }); assert.equal(c.ok, true);
+    assert.equal(store.setting('mt4.manage.manual').find(x => x.id === c.id).sl, '');
+  } finally { srv.close(); store.close(); }
+});

@@ -76,8 +76,19 @@ try {
       if (!allow.some(x => x.login === typed)) throw new Error('Not turned on: the number does not match the allowlist.');
       set('mt4.live', { on: true, at: new Date().toISOString(), by: 'owner (terminal)', brokerApproval: approval, account: typed }); console.log('Live execution ON. Each order still needs its own approval in BackStage, and LiveTrading=true in the EA.');
     } else throw new Error('usage: live on "<broker approval>" | live off');
-  } else if (cmd === 'close' || cmd === 'stop' || cmd === 'target') {
-    // the owner's command for an open position: npm run mt4 -- close <broker ticket> | stop <ticket> <price> | target <ticket> <price>
+  } else if (cmd === 'bars') {
+    // the broker's own candles from MT4 (EA 1.08): npm run mt4 -- bars <symbol> [tf minutes, default 1440] ; again after a poll to read them
+    const br = createMt4Bridge({ store, secrets: {}, log: () => {} }), tf = +(b || 1440), got = br.bars(a, tf);
+    if (got) console.log(JSON.stringify({ at: got.at, have: got.have, n: got.bars.length, last: got.bars.slice(-3) }));
+    else console.log(JSON.stringify(br.wantBars({ symbol: a, tf, count: +(rest[0] || 300) })), '(asked; run again in a few seconds)');
+  } else if (cmd === 'catalog') {
+    // every symbol Colmex offers (EA 1.08): npm run mt4 -- catalog [search]
+    const br = createMt4Bridge({ store, secrets: {}, log: () => {} }), c = store.setting('mt4.catalog');
+    if (!c || a === 'refresh') { console.log(JSON.stringify(br.wantCatalog()), '(asked; run again in a few seconds)'); }
+    else { const q = (a || '').toUpperCase(), hit = c.symbols.filter(x => !q || (x.name + ' ' + x.description).toUpperCase().includes(q));
+      console.log(JSON.stringify({ at: c.at, total: c.symbols.length, shown: Math.min(hit.length, 50), symbols: hit.slice(0, 50) }, null, 1)); }
+  } else if (cmd === 'close' || cmd === 'stop' || cmd === 'target' || cmd === 'cancel') {
+    // the owner's command for an open position: npm run mt4 -- close <broker ticket> | stop <ticket> <price> | target <ticket> <price> | cancel <pending ticket>
     if (!process.env.MT4_TICKET_KEY) { console.log('MT4_TICKET_KEY is not set here (run it where .env is loaded)'); process.exit(1); }
     const br = createMt4Bridge({ store, secrets: { ticketKey: process.env.MT4_TICKET_KEY } });
     console.log(JSON.stringify(br.command({ ticket: a, kind: cmd, level: b != null ? +b : null, why: 'the owner, from the terminal' })));
