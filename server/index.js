@@ -58,6 +58,11 @@ if (process.env.MT4_BRIDGE === 'on') {
     console.log(`[mt4] bridge on; live execution ${store.setting('mt4.live')?.on ? 'ON' : 'off'}; kill switch ${store.setting('mt4.kill')?.on ? 'ON' : 'off'}`); }
 }
 const app = createApp({ store, market, broker, mt4 });
+// the MT4 position manager (EA 1.07): every 5 minutes, the plan's protective moves for BackStage's open positions
+if (mt4 && market.history) {
+  const { planFor } = await import('./engine/mt4manage.js');
+  setInterval(() => mt4.manage({ history: tk => market.history(tk, 'stock'), planFor }).catch(e => console.warn('[mt4] manage:', e.message)), 5 * 60e3).unref();
+}
 // an owner's one-off resend (server/engine/owner-decisions.json, "resend": ticket id): once, 40 s after start (the EA reports first)
 if (mt4) setTimeout(async () => {
   const { readFileSync } = await import('node:fs'), done = store.setting('auto.decisions') || [];

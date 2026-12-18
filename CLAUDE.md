@@ -124,6 +124,14 @@ Keep that contract. If you change the shape of the round, update the frontend in
   writes `data/watchdog.json`, shown in the room). The running record (no end date): `trialReport()` (setting `auto.trial`; tables `mt4_equity`, `mt4_closed`,
   append-only; EA 1.06 reports closed trades), `GET /api/mt4/trial`. Owner decisions in `server/engine/owner-decisions.json` are applied once at start-up (`applyOwnerDecisions`, ids in `auto.decisions`). `test/autotrade.test.js`.
 
+- MT4 position manager (the owner's decision, 2026-12-19): `server/engine/mt4manage.js` (`planFor`, pure: `manageStep()` from
+  service.js on the EA's positions, the BackStage ticket's first stop as 1R, daily candles for sessions, best close and ATR;
+  agorot matched by scale), `mt4.manage()` every 5 min (index.js) signs actions (`signManage`, canonical `m1|...`), hello
+  returns them as `manage`, the EA (1.07) checks and runs them (tighter stop only, half only from the expected size, close),
+  `POST /api/mt4/ea/managed` records each as a `manage` event. Half that would break the broker's minimum (Colmex US 10
+  shares) is skipped and the whole position trails. Earnings are not used here. EA 1.07 also sends `diag` with `submitting`
+  and `ErrorDescription()` with a rejection. `test/mt4manage.test.js`.
+
 ## Reporting to the owner (his request, 2026-12-18: "keep it this way")
 
 When the owner asks what happened (today, this morning, Wall Street), answer in Hebrew, short, in this order:

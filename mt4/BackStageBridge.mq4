@@ -13,14 +13,18 @@
 //|      kill switch, AutoTrading, lot step and stop distances       |
 //|   5. journal (atomic file) -> server "submitting" -> OrderSend   |
 //|   6. report: filled (price, lots), placed, rejected or error     |
+//|   7. manage (1.07): BackStage's signed protective actions for     |
+//|      its open positions: a tighter stop, half off, or a close.   |
+//|      Checked here: never a wider stop, never more lots.          |
 //|                                                                  |
 //| Secrets: the keys file (or inputs), never in code,               |
 //| never printed. Add the BackStage URL in Tools > Options > Expert |
 //| Advisors > "Allow WebRequest for listed URL".                    |
 //+------------------------------------------------------------------+
 #property copyright "BackStage"
-#property version   "1.06"
+#property version   "1.07"
 #property strict
+#include <stdlib.mqh>   // ErrorDescription(): the broker's reason in words, for diagnosing a rejection (EA 1.07)
 
 input string BackStageUrl    = "https://your-backstage-host/api/mt4/ea"; // the EA endpoint (https only)
 input string BackStageToken  = "";      // leave empty: read from the keys file (MT4 prints inputs in the Experts log)
@@ -88,6 +92,23 @@ int JsonStrings(string json, string key, string &out[]) {
    for(int i = 0; i < n; i++) {
       string s = parts[i]; StringTrimLeft(s); StringTrimRight(s);
       if(StringLen(s) >= 2) { int k = ArraySize(out); ArrayResize(out, k + 1); out[k] = Sub(s, 1, StringLen(s) - 2); }
+   }
+   return ArraySize(out);
+}
+
+// the objects of the array under "key" ([{...},{...}])
+int JsonObjs(string json, string key, string &out[]) {
+   ArrayResize(out, 0);
+   int p = StringFind(json, "\"" + key + "\":[");
+   if(p < 0) return 0;
+   p += StringLen(key) + 4;
+   int depth = 0, start = -1;
+   for(int i = p; i < StringLen(json); i++) {
+      ushort c = StringGetCharacter(json, i);
+      if(c == '"') { i++; while(i < StringLen(json) && StringGetCharacter(json, i) != '"') { if(StringGetCharacter(json, i) == '\\') i++; i++; } continue; }
+      if(c == '{') { if(depth == 0) start = i; depth++; }
+      else if(c == '}') { depth--; if(depth == 0 && start >= 0) { int k = ArraySize(out); ArrayResize(out, k + 1); out[k] = StringSubstr(json, start, i - start + 1); start = -1; } }
+      else if(c == ']' && depth == 0) break;
    }
    return ArraySize(out);
 }
@@ -177,11 +198,15 @@ bool FindOrder(string id, int &ticket, int &type, double &price, double &lots) {
 string Outcome(int type) { return (type == OP_BUY || type == OP_SELL) ? "filled" : "placed"; }
 string TypeName(int type) { string n[] = {"BUY", "SELL", "BUYLIMIT", "SELLLIMIT", "BUYSTOP", "SELLSTOP"}; return type >= 0 && type < 6 ? n[type] : "OTHER"; }
 
+long Offset() { return (long)MathRound((double)(TimeCurrent() - TimeGMT()) / 1800.0) * 1800; }
 //--- every open order in the account (ours or not), for the server's limit of 10 open at once (EA 1.05) ----------------
 string Positions() {
    string s = ""; int n = 0;
    for(int i = OrdersTotal() - 1; i >= 0 && n < 50; i--)
-      if(OrderSelect(i, SELECT_BY_POS, MODE_TRADES)) { s += (s == "" ? "" : ",") + "{\"symbol\":" + Q(OrderSymbol()) + ",\"type\":" + Q(TypeName(OrderType())) + ",\"lots\":" + D(OrderLots(), 4) + ",\"magic\":" + IntegerToString(OrderMagicNumber()) + "}"; n++; }
+      if(OrderSelect(i, SELECT_BY_POS, MODE_TRADES)) { s += (s == "" ? "" : ",") + "{\"symbol\":" + Q(OrderSymbol()) + ",\"type\":" + Q(TypeName(OrderType())) + ",\"lots\":" + D(OrderLots(), 4) + ",\"magic\":" + IntegerToString(OrderMagicNumber())
+         // 1.07: what the position manager needs; the entry time in UTC (the broker's time less its offset)
+         + ",\"ticket\":" + IntegerToString(OrderTicket()) + ",\"comment\":" + Q(OrderComment()) + ",\"openTime\":" + IntegerToString((long)OrderOpenTime() - Offset())
+         + ",\"openPrice\":" + D(OrderOpenPrice()) + ",\"sl\":" + D(OrderStopLoss()) + ",\"tp\":" + D(OrderTakeProfit()) + ",\"price\":" + D(OrderClosePrice()) + ",\"profit\":" + D(OrderProfit(), 2) + "}"; n++; }
    return "[" + s + "]";
 }
 
@@ -231,6 +256,7 @@ string g_wanted[], g_search[], g_inflight[];
 long   g_skew = 0;
 bool   g_kill = false, g_live = false;
 
+void Manage(string a); // below: the position manager's actions (1.07)
 bool Hello() {
    string specs = "";
    for(int i = 0; i < ArraySize(g_wanted); i++) { string sp = Spec(g_wanted[i]); if(sp != "") specs += (specs == "" ? "" : ",") + sp; }
@@ -248,7 +274,7 @@ bool Hello() {
       + ",\"currency\":" + Q(AccountCurrency()) + ",\"equity\":" + D(AccountEquity(), 2) + ",\"balance\":" + D(AccountBalance(), 2) + ",\"freeMargin\":" + D(AccountFreeMargin(), 2)
       + ",\"leverage\":" + IntegerToString(AccountLeverage()) + ",\"tradeAllowed\":" + B(AccountInfoInteger(ACCOUNT_TRADE_ALLOWED) != 0)
       + ",\"expertEnabled\":" + B(AccountInfoInteger(ACCOUNT_TRADE_EXPERT) != 0) + ",\"terminalTradeAllowed\":" + B(TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) != 0)
-      + ",\"connected\":" + B(IsConnected()) + ",\"liveInput\":" + B(LiveTrading) + ",\"eaVersion\":\"1.06\",\"openOrders\":" + IntegerToString(OrdersTotal()) + ",\"positions\":" + Positions() + ",\"closed\":" + Closed() + ",\"specs\":{" + specs + "},\"search\":{" + search + "}}";
+      + ",\"connected\":" + B(IsConnected()) + ",\"liveInput\":" + B(LiveTrading) + ",\"eaVersion\":\"1.07\",\"openOrders\":" + IntegerToString(OrdersTotal()) + ",\"positions\":" + Positions() + ",\"closed\":" + Closed() + ",\"specs\":{" + specs + "},\"search\":{" + search + "}}";
    string resp;
    if(Post("/hello", body, resp) != 200) return false;
    JsonStrings(resp, "wanted", g_wanted);
@@ -257,6 +283,8 @@ bool Hello() {
    g_skew = (long)StringToInteger(JsonGet(resp, "serverTime")) - (long)TimeGMT();
    g_kill = JsonGet(resp, "kill") == "true";
    g_live = JsonGet(resp, "live") == "true";
+   string acts[]; int na = JsonObjs(resp, "manage", acts);
+   if(LiveTrading) for(int m = 0; m < na; m++) Manage(acts[m]);
    return true;
 }
 
@@ -338,6 +366,46 @@ void Guard() {
 }
 bool OnGrid(double v, double step) { return step > 0 && MathAbs(MathRound(v / step) * step - v) < step * 1e-6; }
 
+//--- 7. the position manager's actions (1.07): signed, for this EA's positions only, and only ever reducing risk -------------
+string g_doneActs[];
+void Managed(string id, bool ok, int err, string msg, int newTicket) {
+   string resp;
+   Post("/managed", "{\"instance\":" + Q(g_instance) + ",\"id\":" + Q(id) + ",\"ok\":" + B(ok) + ",\"error\":" + (err > 0 ? IntegerToString(err) : "null")
+      + ",\"message\":" + Q(msg) + ",\"newTicket\":" + (newTicket > 0 ? IntegerToString(newTicket) : "null") + "}", resp);
+   int k = ArraySize(g_doneActs); ArrayResize(g_doneActs, k + 1); g_doneActs[k] = id;
+   if(ArraySize(g_doneActs) > 200) ArrayResize(g_doneActs, 0); // the server never hands out an action twice once answered
+}
+void Manage(string a) {
+   string id = JsonGet(a, "id"), tk = JsonGet(a, "ticket"), kind = JsonGet(a, "kind"), slS = JsonGet(a, "sl"), lotsS = JsonGet(a, "lots"), fromS = JsonGet(a, "fromLots"), expS = JsonGet(a, "expires"), sig = JsonGet(a, "signature");
+   for(int i = 0; i < ArraySize(g_doneActs); i++) if(g_doneActs[i] == id) return;
+   if(id == "" || StringLen(sig) != 64 || HmacSha256(g_key, "m1|" + id + "|" + tk + "|" + kind + "|" + slS + "|" + lotsS + "|" + fromS + "|" + expS) != sig) { Print("BackStage: a manage action's signature does not verify: ignored"); return; }
+   if((long)StringToInteger(expS) <= (long)TimeGMT()) return;
+   int ticket = (int)StringToInteger(tk);
+   if(!OrderSelect(ticket, SELECT_BY_TICKET) || OrderCloseTime() > 0) { Managed(id, false, 0, "the position is not open", 0); return; }
+   if(OrderMagicNumber() != MagicNumber || (OrderType() != OP_BUY && OrderType() != OP_SELL)) { Managed(id, false, 0, "not a BackStage position", 0); return; }
+   if(!IsConnected() || !IsTradeAllowed() || IsTradeContextBusy()) return; // tried again on the next poll while the action is valid
+   string sym = OrderSymbol(); int dir = OrderType() == OP_BUY ? 1 : -1;
+   RefreshRates();
+   double pt = MarketInfo(sym, MODE_POINT), minDist = MarketInfo(sym, MODE_STOPLEVEL) * pt, ref = dir > 0 ? MarketInfo(sym, MODE_BID) : MarketInfo(sym, MODE_ASK), cur = OrderStopLoss();
+   ResetLastError();
+   if(kind == "stop") {
+      double sl = StringToDouble(slS);
+      if(!(sl > 0) || (cur > 0 && dir * (sl - cur) <= pt / 2)) { Managed(id, false, 0, "not a tighter stop: refused here", 0); return; }
+      if(dir * (ref - sl) <= minDist) { Managed(id, false, 0, "the price is at the new stop: left to the current stop", 0); return; }
+      bool ok = OrderModify(ticket, OrderOpenPrice(), sl, OrderTakeProfit(), 0, clrNONE); int e = ok ? 0 : GetLastError();
+      Managed(id, ok, e, ok ? "stop moved to " + slS : ErrorDescription(e), 0);
+      Print("BackStage: #", ticket, " stop ", ok ? "moved to " + slS : "not moved (error " + IntegerToString(e) + ")");
+   } else if(kind == "partial" || kind == "close") {
+      double lots = kind == "close" ? OrderLots() : StringToDouble(lotsS), step = MarketInfo(sym, MODE_LOTSTEP);
+      if(kind == "partial" && (MathAbs(OrderLots() - StringToDouble(fromS)) > step / 2 || !(lots > 0) || lots >= OrderLots() || !OnGrid(lots, step))) { Managed(id, false, 0, "the position's size changed or the part does not fit: not closed", 0); return; }
+      double px = dir > 0 ? MarketInfo(sym, MODE_BID) : MarketInfo(sym, MODE_ASK);
+      bool ok = OrderClose(ticket, lots, px, 50, clrNONE); int e = ok ? 0 : GetLastError(), nt = 0;
+      // after a partial close MT4 gives the rest a new ticket, commented "from #<old ticket>"
+      if(ok && kind == "partial") for(int j = OrdersTotal() - 1; j >= 0; j--) if(OrderSelect(j, SELECT_BY_POS, MODE_TRADES) && OrderMagicNumber() == MagicNumber && StringFind(OrderComment(), "from #" + tk) >= 0) { nt = OrderTicket(); break; }
+      Managed(id, ok, e, ok ? kind + " " + DoubleToString(lots, 2) : ErrorDescription(e), nt);
+      Print("BackStage: #", ticket, " ", kind, ok ? " done" : " failed (error " + IntegerToString(e) + ")");
+   }
+}
 void Process(string t) {
    string id = JsonGet(t, "id"), login = JsonGet(t, "login"), server = JsonGet(t, "server"), sym = JsonGet(t, "symbol"), side = JsonGet(t, "side"), type = JsonGet(t, "type");
    string lotsS = JsonGet(t, "lots"), devS = JsonGet(t, "deviation"), slS = JsonGet(t, "sl"), tpS = JsonGet(t, "tp"), expS = JsonGet(t, "expires"), magicS = JsonGet(t, "magic"), sig = JsonGet(t, "signature");
@@ -370,7 +438,11 @@ void Process(string t) {
    // 5. durable before the send: the journal, then BackStage's record; either missing -> nothing sent
    if(!JWrite(id, "submitting") || !SWrite(id, sl, tp)) { Refuse(id, "could not write the journal file"); return; }
    string resp;
-   if(Post("/submitting", "{\"ticketId\":" + Q(id) + ",\"instance\":" + Q(g_instance) + "}", resp) != 200) { JWrite(id, "not-sent"); Print("BackStage: ticket ", id, " not sent: ", JsonGet(resp, "why")); return; }
+   // 1.07: what is about to be sent, and the symbol's lot rules now, kept on the server for diagnosing a rejection
+   string diag = "{\"symbol\":" + Q(sym) + ",\"side\":" + Q(side) + ",\"lots\":" + D(lots, 4) + ",\"price\":" + D(price) + ",\"sl\":" + D(sl) + ",\"tp\":" + D(tp) + ",\"twoStep\":" + B(twoStep)
+      + ",\"minLot\":" + D(MarketInfo(sym, MODE_MINLOT), 4) + ",\"lotStep\":" + D(MarketInfo(sym, MODE_LOTSTEP), 4) + ",\"maxLot\":" + D(MarketInfo(sym, MODE_MAXLOT), 4) + ",\"contractSize\":" + D(MarketInfo(sym, MODE_LOTSIZE), 4)
+      + ",\"tradeMode\":" + Q(TradeMode(sym)) + ",\"execMode\":" + Q(ExecMode(sym)) + ",\"freeMargin\":" + D(AccountFreeMargin(), 2) + ",\"marginNeeded\":" + D(lots * MarketInfo(sym, MODE_MARGINREQUIRED), 2) + "}";
+   if(Post("/submitting", "{\"ticketId\":" + Q(id) + ",\"instance\":" + Q(g_instance) + ",\"diag\":" + diag + "}", resp) != 200) { JWrite(id, "not-sent"); Print("BackStage: ticket ", id, " not sent: ", JsonGet(resp, "why")); return; }
    ResetLastError();
    int ticket = OrderSend(sym, cmd, lots, price, (int)StringToInteger(devS), twoStep ? 0 : sl, twoStep ? 0 : tp, "BS:" + id, MagicNumber, 0, clrNONE);
    int err = GetLastError();
@@ -386,7 +458,7 @@ void Process(string t) {
       Print("BackStage: ticket ", id, " send unclear (error ", err, "): will be reconciled against MT4, never re-sent");
       return; // the journal says "submitting": Reconcile() decides from MT4's orders and history
    } else
-      rep = "{\"ticketId\":" + Q(id) + ",\"instance\":" + Q(g_instance) + ",\"outcome\":\"rejected\",\"error\":" + IntegerToString(err) + ",\"message\":" + Q("OrderSend error " + IntegerToString(err)) + "}";
+      rep = "{\"ticketId\":" + Q(id) + ",\"instance\":" + Q(g_instance) + ",\"outcome\":\"rejected\",\"error\":" + IntegerToString(err) + ,\"message\":" + Q("OrderSend error " + IntegerToString(err) + ": " + ErrorDescription(err)) + "}";
    if(Post("/result", rep, resp) == 200) JWrite(id, "done");
    else Print("BackStage: ticket ", id, " result not delivered: it will be reconciled on the next poll");
    Print("BackStage: ticket ", id, " ", ticket > 0 ? "sent, broker ticket " + IntegerToString(ticket) : "rejected, error " + IntegerToString(err));

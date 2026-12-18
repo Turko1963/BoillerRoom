@@ -67,7 +67,7 @@ export function manageStep(p, px, { daily = false, sessions = 0, earningsNext = 
   const better = s => (d > 0 ? s > stop : s < stop);
   if (p.method === 'B' && !p.added && sessions > 0 && sessions <= rules.addWithin && gain >= rules.addAt) out.push({ type: 'addReady', why: `+${rules.addAt}R: the plan adds the second half (needs your OK)` });
   if (gain >= rules.breakEvenAt) { const be = d > 0 ? Math.min(p.E, px - 0.1 * R) : Math.max(p.E, px + 0.1 * R); if (better(be)) stop = be; }
-  if (p.partial || out.some(a => a.type === 'partial')) { const tr = high - d * rules.trailAtr * (R / 2); if (better(tr)) stop = tr; }
+  if (p.partial || out.some(a => a.type === 'partial')) { const tr = high - d * rules.trailAtr * (p.atr > 0 ? p.atr : R / 2); if (better(tr)) stop = tr; }
   if (stop !== p.stop) out.push({ type: 'stop', stop: +stop.toFixed(4), why: gain >= rules.partialAt ? 'trailing stop' : 'stop to break-even' });
   if (sessions >= rules.maxHold) out.push({ type: 'close', why: `${rules.maxHold} sessions: maximum hold` });
   else if (sessions >= rules.timeStop && gain < rules.minProgress) out.push({ type: 'close', why: `${rules.timeStop} sessions and under +${rules.minProgress}R: time stop` });

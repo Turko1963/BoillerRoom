@@ -143,14 +143,23 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
         terminalTradeAllowed: bool(b.terminalTradeAllowed), connected: bool(b.connected), liveInput: bool(b.liveInput), eaVersion: str(b.eaVersion) ? b.eaVersion : null, specs: S, search,
         // EA 1.05+: every open order in the account (ours or not), for the limit of 10 open at once
         openOrders: Number.isInteger(b.openOrders) && b.openOrders >= 0 ? b.openOrders : null,
-        positions: (Array.isArray(b.positions) ? b.positions : []).slice(0, 50).filter(x => x && str(x.symbol)).map(x => ({ symbol: x.symbol, type: str(x.type) ? x.type : null, lots: num(x.lots), magic: num(x.magic) })),
+        positions: (Array.isArray(b.positions) ? b.positions : []).slice(0, 50).filter(x => x && str(x.symbol)).map(x => ({ symbol: x.symbol, type: str(x.type) ? x.type : null, lots: num(x.lots), magic: num(x.magic),
+          // EA 1.07+: what the position manager needs (ticket, entry, stop, target, the price now, the entry time in UTC seconds)
+          ...(Number.isInteger(x.ticket) ? { ticket: x.ticket, comment: str(x.comment) ? x.comment.slice(0, 40) : null, openTime: num(x.openTime), openPrice: num(x.openPrice), sl: num(x.sl), tp: num(x.tp), price: num(x.price), profit: num(x.profit) } : {}) })),
         // EA 1.06+: closed trades of the last 100 days (BackStage's magic number), each kept once for the trial's results
         closed: (Array.isArray(b.closed) ? b.closed : []).slice(0, 200).filter(x => x && Number.isInteger(x.ticket) && x.ticket > 0 && str(x.symbol) && ['BUY', 'SELL'].includes(x.type))
           .map(x => ({ ticket: x.ticket, symbol: x.symbol, type: x.type, lots: num(x.lots), magic: num(x.magic), comment: str(x.comment) ? x.comment : null, openTime: num(x.openTime), openPrice: num(x.openPrice),
             closeTime: num(x.closeTime), closePrice: num(x.closePrice), sl: num(x.sl), tp: num(x.tp), profit: num(x.profit), swap: num(x.swap), commission: num(x.commission) })) }));
     });
     ea.post('/next', (req, res) => res.json(mt4.next({ instance: req.body?.instance, login: req.body?.login != null ? String(req.body.login) : null, server: req.body?.server })));
-    ea.post('/submitting', (req, res) => { const r = mt4.submitting({ ticketId: String(req.body?.ticketId || ''), instance: req.body?.instance }); res.status(r.ok ? 200 : 409).json(r); });
+    // EA 1.07+: what it is about to send (symbol, side, lots, prices and the symbol's lot rules), kept for diagnosing a rejection
+    ea.post('/submitting', (req, res) => { const g = req.body?.diag, n = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+      const diag = g && typeof g === 'object' ? Object.fromEntries(Object.entries(g).slice(0, 20).map(([k, v]) => [String(k).slice(0, 20), typeof v === 'string' ? v.slice(0, 40) : typeof v === 'boolean' ? v : n(v)])) : null;
+      const r = mt4.submitting({ ticketId: String(req.body?.ticketId || ''), instance: req.body?.instance, diag }); res.status(r.ok ? 200 : 409).json(r); });
+    ea.post('/managed', (req, res) => { const b = req.body || {}, n = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+      if (!str(b.id)) return res.status(400).json({ error: 'id is required' });
+      const r = mt4.managed({ instance: str(b.instance) ? b.instance : null, id: b.id, ok: b.ok === true, error: n(b.error), message: typeof b.message === 'string' ? b.message.slice(0, 200) : null, newTicket: n(b.newTicket) });
+      res.status(r.ok ? 200 : 409).json(r); });
     ea.post('/refused', (req, res) => { const r = mt4.refused({ ticketId: String(req.body?.ticketId || ''), instance: req.body?.instance, reason: req.body?.reason }); res.status(r.ok ? 200 : 409).json(r); });
     ea.post('/result', (req, res) => { const b = req.body || {}, n = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
       const r = mt4.result({ ticketId: String(b.ticketId || ''), instance: b.instance, outcome: b.outcome, brokerTicket: n(b.brokerTicket), orderType: str(b.orderType) ? b.orderType : null, openPrice: n(b.openPrice), lots: n(b.lots),

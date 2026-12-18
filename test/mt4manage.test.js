@@ -1,0 +1,70 @@
+// The MT4 position manager: the plan's protective moves for BackStage's open positions (pure), and the bridge that signs
+// them for the EA and records its answers. Synthetic positions and candles; nothing talks to a broker.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { planFor } from '../server/engine/mt4manage.js';
+import { createMt4Bridge, manageCanonical, signManage } from '../server/broker/mt4.js';
+import { createApp } from '../server/app.js';
+import { openStore } from '../server/store/db.js';
+import * as demo from '../server/market/demo.js';
+
+const DAY = 864e5, T0 = Date.parse('2026-12-01T15:00:00Z');
+// 30 flat sessions before the entry (ATR about 2), then the given closes after it
+const candles = after => [...Array.from({ length: 30 }, (_, i) => ({ t: T0 - (30 - i) * DAY, o: 100, h: 101, l: 99, c: 100 })),
+  ...after.map((c, i) => ({ t: T0 + (i + 1) * DAY, o: c, h: c + 1, l: c - 1, c }))];
+const pos = o => ({ ticket: 9, symbol: 'X#', type: 'BUY', lots: 10, magic: 20261212, comment: 'BS:aaaaaaaaaaaa', openTime: T0 / 1000, openPrice: 100, sl: 95, tp: 111, price: 100, ...o });
+const from = { id: 'aaaaaaaaaaaa', side: 'BUY', lots: 10, sl: 95, tk: 'X' };
+const spec = { lotStep: 1, minLot: 1, digits: 2, tickSize: 0.01 };
+const at = n => T0 + (n + 1.5) * DAY; // during the session after n completed ones
+
+test('the stop goes to break-even after +1R on a close, and never back', () => {
+  const r = planFor({ pos: pos({ price: 106 }), from, candles: candles([103, 106]), spec, now: at(2) });
+  const st = r.actions.find(a => a.kind === 'stop');
+  assert.ok(st && st.sl >= 99.5 && st.sl <= 100, 'stop to break-even');
+  const again = planFor({ pos: pos({ price: 106, sl: 103 }), from, candles: candles([103, 106]), spec, now: at(2) });
+  assert.equal(again.actions.find(a => a.kind === 'stop'), undefined, 'a stop already tighter is never moved back');
+});
+
+test('half off at +1.5R, once; with a 10-share minimum the whole position trails instead', () => {
+  const r = planFor({ pos: pos({ price: 108 }), from, candles: candles([103]), spec, now: at(1) });
+  assert.deepEqual(r.actions.find(a => a.kind === 'partial'), { kind: 'partial', lots: 5, fromLots: 10, why: '+1.5R reached: take half' });
+  assert.equal(planFor({ pos: pos({ price: 108, lots: 5, comment: 'from #9' }), from, candles: candles([103]), spec, now: at(1) }).actions.find(a => a.kind === 'partial'), undefined, 'not twice');
+  const us = planFor({ pos: pos({ price: 108 }), from, candles: candles([108.5]), spec: { ...spec, minLot: 10, lotStep: 10 }, now: at(1) });
+  assert.equal(us.actions.find(a => a.kind === 'partial'), undefined);
+  assert.match(us.notes.join(' '), /under the broker's minimum/);
+  assert.ok(us.actions.find(a => a.kind === 'stop')?.sl > 100, 'it trails above the entry');
+});
+
+test('time stop after 10 sessions under +0.5R; a short is the mirror image', () => {
+  const r = planFor({ pos: pos({ price: 101 }), from, candles: candles(Array(10).fill(101)), spec, now: at(10) });
+  assert.equal(r.actions[0].kind, 'close'); assert.match(r.actions[0].why, /time stop/);
+  const s = planFor({ pos: pos({ type: 'SELL', openPrice: 100, sl: 105, price: 94 }), from: { ...from, sl: 105 }, candles: candles([97, 94]), spec, now: at(2) });
+  const st = s.actions.find(a => a.kind === 'stop'); assert.ok(st && st.sl <= 100.5 && st.sl >= 100, 'a short\'s stop comes down to break-even');
+});
+
+test('Tel Aviv: candles in shekels, the terminal in agorot', () => {
+  const r = planFor({ pos: pos({ openPrice: 10000, sl: 9500, price: 10600 }), from: { ...from, sl: 9500 }, candles: candles([103, 106]), spec: { ...spec, digits: 0, tickSize: 1 }, now: at(2) });
+  assert.equal(r.state.scale, 100); assert.ok(r.actions.find(a => a.kind === 'stop')?.sl >= 9950);
+});
+
+test('the bridge signs the actions for the EA, hands each out until answered, and records the answer', async () => {
+  let clock = at(2); const store = openStore(':memory:'), logs = [];
+  const mt4 = createMt4Bridge({ store, secrets: { eaToken: 'tok-not-a-secret-123', ticketKey: 'key-not-a-secret-123' }, now: () => clock, log: m => logs.push(m) });
+  const { id: roundId } = store.saveRound({ tk: 'X', call: 'Buy', conv: 70, p: 100, ticket: { Entry: '$100' }, brief: 'X?', mode: 'trader', R: {}, debate: [] });
+  store.mt4Ticket_create({ id: 'aaaaaaaaaaaa', previewId: 'p', roundId, createdAt: new Date(T0).toISOString(), approvedBy: 'auto', expiresAt: T0 + 120e3, order: { symbol: 'X#', side: 'BUY', lots: '10', sl: '95.00', tp: '111.00' }, signature: 'x' });
+  store.setSetting('mt4.terminal', { positions: [pos({ price: 106 })], specs: { 'X#': spec } });
+  const r = await mt4.manage({ history: async () => candles([103, 106]), planFor });
+  assert.equal(r.pending.length, 1); const a = r.pending[0];
+  assert.equal(a.signature, signManage('key-not-a-secret-123', { ...a, expires: String(a.expires) }));
+  assert.match(manageCanonical({ ...a, expires: String(a.expires) }), /^m1\|[0-9a-f]{12}\|9\|stop\|/);
+  const srv = createApp({ store, market: demo, openRoom: true, mt4 }).listen(0); await new Promise(z => srv.once('listening', z));
+  const call = (p, b) => fetch(`http://127.0.0.1:${srv.address().port}/api/mt4/ea${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok-not-a-secret-123' }, body: JSON.stringify(b) }).then(x => x.json());
+  try {
+    const h = { instance: 'ea-1', login: '1', server: 'S', equity: 1000, positions: [{ ...pos({ price: 106 }), openTime: T0 / 1000 }] };
+    assert.equal((await call('/hello', h)).manage.length, 1);
+    assert.equal((await call('/managed', { instance: 'ea-1', id: a.id, ok: true, message: 'stop moved' })).ok, true);
+    assert.equal((await call('/hello', h)).manage.length, 0, 'answered: not handed out again');
+    assert.equal(store.mt4Events('aaaaaaaaaaaa').find(e => e.kind === 'manage').data.action, 'stop');
+    clock += 3 * 60e3; assert.equal(mt4.managed({ id: 'nope' }).ok, false);
+  } finally { srv.close(); store.close(); }
+});

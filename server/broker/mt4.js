@@ -29,6 +29,9 @@ const SIDE = { buy: 'BUY', sell: 'SELL' };
 // the canonical string the ticket's signature covers: the EA rebuilds it from the strings it receives, byte for byte
 export const canonical = t => ['v1', t.id, t.login, t.server, t.symbol, t.side, t.type, t.lots, t.deviation, t.sl, t.tp, t.expires, t.magic].join('|');
 export const sign = (key, t) => createHmac('sha256', key).update(canonical(t)).digest('hex');
+// a protective action for an open position (the position manager, EA 1.07): its own canonical form, signed with the same key
+export const manageCanonical = a => ['m1', a.id, a.ticket, a.kind, a.sl, a.lots, a.fromLots, a.expires].join('|');
+export const signManage = (key, a) => createHmac('sha256', key).update(manageCanonical(a)).digest('hex');
 const sha = s => createHash('sha256').update(s).digest('hex');
 const dec = step => { const s = String(step); return s.includes('e-') ? +s.split('e-')[1] : (s.split('.')[1] || '').length; };
 const onGrid = (v, step) => Math.abs(Math.round(v / step) * step - v) < step * 1e-6;
@@ -200,7 +203,10 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
       // and the tickets this EA was sending without a result: after a restart it looks them up in MT4 before anything else
       const inflight = store.mt4Tickets(50).filter(id => { const ev = store.mt4Events(id), sub = ev.find(e => e.kind === 'submitting');
         return sub && sub.instance === body.instance && !ev.some(e => ['result', 'reconciled', 'needs_review'].includes(e.kind)); });
-      return { serverTime: Math.floor(now() / 1000), kill: S.kill(), live: S.live(), wanted: wanted(), search: store.setting('mt4.search') || [], inflight };
+      // EA 1.07: the position manager's protective actions, signed, each valid 2 minutes and executed once
+      const M = store.setting('mt4.manage') || {}, done = new Set((store.setting('mt4.manage.done') || []).map(d => d.id));
+      const manage = (M.pending || []).filter(a => a.expires > Math.floor(now() / 1000) && !done.has(a.id)).map(({ id, ticket, kind, sl, lots, fromLots, expires, signature }) => ({ id, ticket, kind, sl, lots, fromLots, expires, signature }));
+      return { serverTime: Math.floor(now() / 1000), kill: S.kill(), live: S.live(), wanted: wanted(), search: store.setting('mt4.search') || [], inflight, manage };
     },
     /** At most one ticket, claimed once ever, for the allowlisted account that matches it. */
     next({ instance, login, server }) {
@@ -217,13 +223,13 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
       return { ...base, ticket: null };
     },
     /** Recorded before OrderSend: only the instance that claimed it, before the lease ends and the ticket expires. */
-    submitting({ ticketId, instance }) {
+    submitting({ ticketId, instance, diag = null }) {
       const t = store.mt4Ticket(ticketId), ev = store.mt4Events(ticketId), c = ev.find(e => e.kind === 'claimed');
       if (!t || !c || c.instance !== instance) return { ok: false, why: 'not claimed by this EA' };
       if (S.kill()) return { ok: false, why: 'kill switch on' };
       if (Math.floor(now() / 1000) > +t.order.expires) return { ok: false, why: 'expired' };
       if (now() - Date.parse(c.at) > T('leaseSec') * 1e3) return { ok: false, why: 'lease over' };
-      if (!store.mt4Event({ ticketId, kind: 'submitting', instance, at: new Date(now()).toISOString(), data: {} })) return { ok: false, why: 'already submitting' };
+      if (!store.mt4Event({ ticketId, kind: 'submitting', instance, at: new Date(now()).toISOString(), data: diag || {} })) return { ok: false, why: 'already submitting' };
       return { ok: true };
     },
     /** The EA checked a ticket and would not send it (account, expiry, AutoTrading, lot step, a stop too close...): why, kept. */
@@ -239,6 +245,47 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
       const ok = store.mt4Event({ ticketId, kind: 'result', instance, at: new Date(now()).toISOString(), data: { outcome, brokerTicket, orderType, openPrice, lots, error, message, protection } });
       if (ok && outcome === 'filled') store.mt4Event({ ticketId, kind: 'fill', instance, at: new Date(now()).toISOString(), data: { price: openPrice, lots, brokerTicket } });
       return { ok };
+    },
+    /**
+     * The position manager (every few minutes, by the clock): BackStage's open positions, the plan's protective moves
+     * (server/engine/mt4manage.js), signed for the EA. history(tk) -> daily candles. Never adds or widens risk.
+     */
+    async manage({ history, planFor, log: say = log }) {
+      const term = store.setting('mt4.terminal'); if (!term || !key) return { pending: [], notes: ['no terminal'] };
+      const ours = (term.positions || []).filter(p => p.magic === magic && Number.isInteger(p.ticket) && p.openPrice > 0 && (p.type === 'BUY' || p.type === 'SELL'));
+      // the BackStage ticket behind a position: its comment (BS:<id>), or after a partial close MT4's "from #<broker ticket>"
+      const byBroker = new Map();
+      for (const id of store.mt4Tickets(200)) for (const e of store.mt4Events(id)) { const bt = e.data?.brokerTicket; if (bt && (e.kind === 'fill' || e.kind === 'reconciled' || e.kind === 'manage')) byBroker.set(+bt, id); if (e.kind === 'manage' && e.data?.newTicket) byBroker.set(+e.data.newTicket, id); }
+      const pending = [], notes = [], exp = Math.floor(now() / 1000) + 120;
+      for (const p of ours) {
+        const m = /BS:([0-9a-f]{12})/.exec(p.comment || ''), f = /^from #(\d+)/.exec(p.comment || ''), id = m?.[1] || (f ? byBroker.get(+f[1]) : null) || byBroker.get(p.ticket);
+        const t = id ? store.mt4Ticket(id) : null;
+        if (!t) { notes.push({ ticket: p.ticket, symbol: p.symbol, note: 'not matched to a BackStage ticket: not managed' }); continue; }
+        if (!byBroker.has(p.ticket)) byBroker.set(p.ticket, id);
+        const round = store.getRound ? store.getRound(t.roundId) : null, tk = round?.tk;
+        const candles = tk ? await Promise.resolve(history(tk)).catch(() => null) : null;
+        const r = planFor({ pos: p, from: { id, side: t.order.side, lots: +t.order.lots, sl: +t.order.sl, tk }, candles, spec: term.specs?.[p.symbol], now: now() });
+        notes.push({ ticket: p.ticket, symbol: p.symbol, bsId: id, state: r.state, notes: r.notes, actions: r.actions.map(a => `${a.kind}${a.sl != null ? ' ' + a.sl : ''}${a.lots != null ? ' ' + a.lots : ''}: ${a.why}`) });
+        const d = term.specs?.[p.symbol]?.digits ?? 4;
+        for (const a of r.actions) {
+          const x = { id: randomBytes(6).toString('hex'), ticket: String(p.ticket), kind: a.kind, sl: a.sl != null ? a.sl.toFixed(d) : '', lots: a.lots != null ? String(a.lots) : '', fromLots: a.fromLots != null ? String(a.fromLots) : '', expires: String(exp) };
+          pending.push({ ...x, expires: exp, signature: signManage(key, x), bsId: id, why: a.why });
+        }
+      }
+      store.setSetting('mt4.manage', { at: new Date(now()).toISOString(), pending, notes });
+      for (const a of pending) say(`[mt4] manage #${a.ticket} (${a.bsId}): ${a.kind}${a.sl ? ' stop ' + a.sl : ''}${a.lots ? ' ' + a.lots + ' lots' : ''}: ${a.why}`);
+      return { pending, notes };
+    },
+    /** The EA's answer for one protective action: kept as an event of the BackStage ticket, and never handed out again. */
+    managed({ instance, id, ok, error = null, message = null, newTicket = null }) {
+      const a = (store.setting('mt4.manage')?.pending || []).find(x => x.id === id);
+      if (!a) return { ok: false, why: 'unknown action' };
+      const done = store.setting('mt4.manage.done') || [];
+      if (done.some(d => d.id === id)) return { ok: true, already: true };
+      store.setSetting('mt4.manage.done', [...done, { id, at: new Date(now()).toISOString() }].slice(-300));
+      store.mt4Event({ ticketId: a.bsId, kind: 'manage', instance, at: new Date(now()).toISOString(), data: { id, brokerTicket: +a.ticket, action: a.kind, sl: a.sl || null, lots: a.lots || null, why: a.why, ok: !!ok, error, message, newTicket } });
+      log(`[mt4] manage #${a.ticket} ${a.kind}: ${ok ? 'done' : 'failed'}${error ? ' (error ' + error + (message ? ': ' + message : '') + ')' : ''}`);
+      return { ok: true };
     },
     /** After a lost answer or a restart: what the EA found in MT4's orders and history, or that it could not tell. */
     reconcile({ instance, found = [], uncertain = [] }) {
