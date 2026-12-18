@@ -12,6 +12,9 @@ import { readFileSync } from 'node:fs';
 
 // AUTO.riskPct in autotrade.js (not imported: autotrade -> scanreview -> scanplus); a test keeps them equal
 export const AUTO_RISK_PCT = 0.5;
+// Wall Street under automatic trading (AUTO.us in autotrade.js; the owner's decision, 2026-12-18): Colmex's smallest US order
+// is 10 shares, so 2% risk to a 1 ATR stop
+export const AUTO_US = { riskPct: 2, stopAtr: 1 };
 
 export const STOP_ATR = 2;            // the plan's stop: 2 ATR from the entry (server/engine/plan.js: ATR is taken as R / 2)
 export const TARGET_R = 2.2;          // the plan's target, in R (server/engine/manage.js RULES.target)
@@ -26,7 +29,7 @@ export const sideOf = k => { const s = (k.setups || []).find(x => x.allowed) || 
  * Does the smallest Colmex order fit the risk budget? spec: the terminal's report for the Colmex symbol (minLot,
  * contractSize); budget in USD; ilsUsd: dollars per shekel for a Tel Aviv share.
  */
-export function fitOf(k, { spec, budget, ilsUsd, riskPct }) {
+export function fitOf(k, { spec, budget, ilsUsd, riskPct, stopAtr = STOP_ATR }) {
   const atr = k.levels?.atr;
   if (!(atr > 0)) return { status: 'unknown', why: 'No volatility (ATR) for this name: the stop cannot be estimated.' };
   if (!(budget > 0)) return { status: 'unknown', why: 'No account equity yet: the MT4 terminal has not reported.' };
@@ -34,14 +37,14 @@ export function fitOf(k, { spec, budget, ilsUsd, riskPct }) {
   if (ils && !(ilsUsd > 0)) return { status: 'unknown', why: 'No shekel rate right now: the risk of a Tel Aviv share cannot be checked.' };
   if (!spec || !(spec.minLot > 0)) return { status: 'unknown', why: 'The terminal has not reported this symbol yet (it does on its next poll).' };
   const unit = (spec.contractSize > 0 ? spec.contractSize : 1), minUnits = spec.minLot * unit;
-  const stopDist = STOP_ATR * atr, perUnit = stopDist * (ils ? ilsUsd : 1), minRisk = minUnits * perUnit;
+  const stopDist = stopAtr * atr, perUnit = stopDist * (ils ? ilsUsd : 1), minRisk = minUnits * perUnit;
   const maxUnits = Math.floor(budget / perUnit / unit / (spec.lotStep || spec.minLot)) * (spec.lotStep || spec.minLot) * unit;
   const ok = minRisk <= budget;
   return {
     status: ok ? 'fits' : 'too wide', budget: r2(budget), riskPct, stopDist: r2(stopDist), stopPct: r2(stopDist / k.price * 100), perUnitUsd: r2(perUnit),
     minUnits, minRiskUsd: r2(minRisk), units: ok ? maxUnits : 0,
-    why: ok ? `A ${STOP_ATR} ATR stop (${r2(stopDist / k.price * 100)}%) risks $${r2(perUnit)} a share: up to ${maxUnits} shares within $${r2(budget)} (${riskPct}% of equity).`
-      : `Colmex's smallest order (${minUnits} shares) with a ${STOP_ATR} ATR stop risks $${r2(minRisk)}, over the $${r2(budget)} budget (${riskPct}% of equity).`
+    why: ok ? `A ${stopAtr} ATR stop (${r2(stopDist / k.price * 100)}%) risks $${r2(perUnit)} a share: up to ${maxUnits} shares within $${r2(budget)} (${riskPct}% of equity).`
+      : `Colmex's smallest order (${minUnits} shares) with a ${stopAtr} ATR stop risks $${r2(minRisk)}, over the $${r2(budget)} budget (${riskPct}% of equity).`
   };
 }
 
@@ -84,12 +87,14 @@ export function openCheckOf(k, now) {
  * Every candidate, with the broker symbol, the fit, the costs and the open check. mapped: room ticker -> Colmex symbol;
  * terminal: the EA's last report ({ equity, specs }); riskPct: the bridge's risk setting; ilsUsd: dollars per shekel.
  */
-export function enrich(out, { mapped = {}, terminal = null, riskPct = 1, ilsUsd = null, commission = null, now = Date.now() } = {}) {
+export function enrich(out, { mapped = {}, terminal = null, riskPct = 1, ilsUsd = null, commission = null, us = null, now = Date.now() } = {}) {
   const budget = terminal?.equity > 0 ? terminal.equity * riskPct / 100 : null;
   for (const k of out.candidates || []) {
     const sym = mapped[k.symbol] || null, spec = sym ? terminal?.specs?.[sym] || null : null;
     k.broker = { name: 'Colmex', symbol: sym, tradable: !!sym, why: sym ? `Colmex ${sym}` : 'Not on the Colmex account: the MT4 bridge cannot send it.' };
-    k.fit = sym ? fitOf(k, { spec, budget, ilsUsd, riskPct }) : { status: 'n/a', why: 'Not on the Colmex account.' };
+    // us: Wall Street's own risk and stop under automatic trading (AUTO_US)
+    const u = us && k.currency !== 'ILS' && !/\.TA$/.test(k.symbol) ? us : null, rp = u ? u.riskPct : riskPct;
+    k.fit = sym ? fitOf(k, { spec, budget: u && terminal?.equity > 0 ? terminal.equity * rp / 100 : budget, ilsUsd, riskPct: rp, ...(u ? { stopAtr: u.stopAtr } : {}) }) : { status: 'n/a', why: 'Not on the Colmex account.' };
     k.costs = sym ? costsOf({ spec, commission, now }) : null;
     k.openCheck = openCheckOf(k, now);
   }
@@ -108,7 +113,7 @@ const SHIPPED = (() => { try { const m = JSON.parse(readFileSync(new URL('../bro
 /** What enrich() needs from the store: the mapped symbols, the terminal's last report, the risk setting and the commission. */
 export const accountArgs = store => ({ mapped: { ...SHIPPED, ...(store.setting('mt4.symbols') || {}) }, terminal: store.setting('mt4.terminal') || null,
   // with automatic trading on, the fit is checked at its lower risk (AUTO.riskPct), the one its orders are sized at
-  riskPct: Math.min(store.setting('mt4.riskPct') ?? 1, store.setting('auto')?.on ? AUTO_RISK_PCT : Infinity), commission: store.setting('mt4.commission') || null });
+  riskPct: Math.min(store.setting('mt4.riskPct') ?? 1, store.setting('auto')?.on ? AUTO_RISK_PCT : Infinity), us: store.setting('auto')?.on ? AUTO_US : null, commission: store.setting('mt4.commission') || null });
 
 const BENCH = { US: 'SPY', TASE: 'TA35.TA' }, OPEN_SCAN_UNTIL_MIN = 45, KEEP_MS = 24 * 3600e3;
 const isTase = s => /\.TA$/.test(s);

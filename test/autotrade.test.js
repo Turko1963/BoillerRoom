@@ -131,3 +131,12 @@ test('the scan checks the fit at the auto-trader\'s risk when it is on', async (
   assert.equal(accountArgs(store).riskPct, 1);
   S.auto = { on: true }; assert.equal(accountArgs(store).riskPct, 0.5);
 });
+
+test('Wall Street: the scan fits 10 shares at 2% to a 1 ATR stop when auto is on', async () => {
+  const { accountArgs, AUTO_US, fitOf } = await import('../server/engine/scanplus.js');
+  assert.deepEqual(AUTO_US, { riskPct: AUTO.us.value.riskPct, stopAtr: AUTO.us.value.stopAtr });
+  const S = { 'mt4.riskPct': 1, auto: { on: true } }; assert.deepEqual(accountArgs({ setting: k => S[k] }).us, AUTO_US);
+  const k = { price: 76.4, currency: 'USD', levels: { atr: 1.74 } }, spec = { minLot: 10, contractSize: 1, lotStep: 10 };
+  assert.equal(fitOf(k, { spec, budget: 7.49, riskPct: 0.5 }).status, 'too wide');
+  assert.equal(fitOf(k, { spec, budget: 1497.72 * 0.02, riskPct: 2, stopAtr: 1 }).status, 'fits');
+});

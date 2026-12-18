@@ -12,6 +12,7 @@ export const AUTO = {
   maxNewPerDay: { value: 3, why: 'At most 3 new automatic orders a day in each market (Tel Aviv and Wall Street apart).' },
   dayLossPct: { value: 2, why: 'No new order once equity is 2% under the day\'s first reading.' },
   maxNotionalPct: { value: 20, why: 'One order\'s value at most 20% of equity: small positions even when the stop is close.' },
+  us: { value: { riskPct: 2, stopAtr: 1, maxMarginPct: 10 }, why: 'Wall Street (the owner\'s decision, 2026-12-18): Colmex\'s smallest US order is 10 shares, so 2% risk to a stop 1 ATR away, and the margin (not the value) at most 10% of equity.' },
   aiUsdPerDay: { value: 1, why: 'Paid AI calls (the scan reviews) at most $1 a day, at list prices, automatic and by click together.' }
 };
 const V = k => AUTO[k].value;
@@ -93,12 +94,17 @@ export async function autoRun({ market, out, alerts }, { store, mt4, ask, runRou
     try { round = await runRound(`Is ${a.symbol} a trade right now?`); } catch (e) { note(a.symbol, 'skipped: the debate failed (' + String(e.message).slice(0, 120) + ')'); continue; }
     const want = a.side === 'short' ? 'sell' : 'buy';
     if (round.tradePlan?.side !== want) { note(a.symbol, `skipped: the Rules debate said ${round.direction || round.ticket?.side || 'no trade'}, not ${a.side}`, { roundId: round.id }); continue; }
-    const fx = await fxFor(round), p = mt4.preview(round, { fx, riskPct: V('riskPct') });
+    // Wall Street: the tighter stop (AUTO.us.stopAtr, as the scan's fit measured it) and its own risk
+    const us = market === 'US', U = V('us'), risk = us ? U.riskPct : V('riskPct'), cap = us ? U.riskPct : 0;
+    if (us && round.tradePlan && a.stopPct > 0) { const e = round.tradePlan.entry, d = round.tradePlan.side === 'sell' ? -1 : 1, tight = +(e * (1 - d * a.stopPct / 100)).toFixed(4);
+      if (d * (e - tight) < d * (e - round.tradePlan.stop)) round.tradePlan = { ...round.tradePlan, stop: tight, stopNote: `${U.stopAtr} ATR (Wall Street, automatic)` }; }
+    const fx = await fxFor(round), p = mt4.preview(round, { fx, riskPct: risk, riskCap: cap });
     if (!p.ok) { note(a.symbol, 'skipped: ' + (p.blocked || []).join(' '), { roundId: round.id }); continue; }
     const value = notionalOf(p), eq = p.account?.equity;
-    if (!(value > 0 && eq > 0) || value / eq * 100 > V('maxNotionalPct')) { note(a.symbol, `skipped: the order's value ${value ?? '?'} ${p.account?.currency || ''} is over ${V('maxNotionalPct')}% of equity`, { roundId: round.id }); continue; }
+    if (us ? !(eq > 0 && p.margin >= 0 && p.margin / eq * 100 <= U.maxMarginPct) : (!(value > 0 && eq > 0) || value / eq * 100 > V('maxNotionalPct'))) {
+      note(a.symbol, us ? `skipped: the order's margin ${p.margin ?? '?'} is over ${U.maxMarginPct}% of equity` : `skipped: the order's value ${value ?? '?'} ${p.account?.currency || ''} is over ${V('maxNotionalPct')}% of equity`, { roundId: round.id }); continue; }
     try {
-      const t = mt4.approve(round, { previewId: p.id, previewHash: p.hash, who: 'auto (rules + Sonnet review)', fx, riskPct: V('riskPct') });
+      const t = mt4.approve(round, { previewId: p.id, previewHash: p.hash, who: 'auto (rules + Sonnet review)', fx, riskPct: risk, riskCap: cap });
       store.setSetting('auto.day', { ...day, trades: [...day.trades, { market, symbol: a.symbol, colmex: a.colmex, ticketId: t.ticketId, at: new Date(now).toISOString() }] });
       inflight++; held.add(a.colmex);
       note(a.symbol, `sent: ${t.order.side} ${t.order.lots} ${t.order.symbol}, stop ${t.order.sl}, target ${t.order.tp}, risk ${p.risk.atStop} ${p.risk.currency}, value ${value}`, { roundId: round.id, ticketId: t.ticketId });
