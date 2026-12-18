@@ -41,7 +41,7 @@ test('the EA: every function of ours that is called is defined, and the version 
   const defined = new Set([...code.matchAll(/^\s*(?:void|bool|int|long|double|string|datetime)\s+([A-Z]\w*)\s*\(/gm)].map(m => m[1]));
   const called = new Set([...code.matchAll(/\b([A-Z][A-Za-z0-9]*)\s*\(/g)].map(m => m[1]));
   // MQL4's own functions start with a capital too: these are ours by name (defined in this file)
-  const ours = ['JsonGet', 'JsonObj', 'JsonObjs', 'JsonStrings', 'Post', 'Hello', 'Manage', 'Managed', 'Process', 'Refuse', 'Protect', 'Positions', 'Closed', 'Spec', 'Sub', 'Guard', 'Reconcile', 'JWrite', 'JRead', 'SWrite', 'SRead', 'FindOrder', 'OnGrid', 'TradeMode', 'ExecMode', 'TypeName', 'Outcome', 'Offset', 'KillFile', 'ReadKeys', 'HmacSha256', 'Caps', 'Bars2', 'Catalog', 'DayStart', 'PendingSweep', 'UWrite', 'URead'];
+  const ours = ['JsonGet', 'JsonObj', 'JsonObjs', 'JsonStrings', 'Post', 'Hello', 'Manage', 'Managed', 'Process', 'Refuse', 'Protect', 'Positions', 'Closed', 'Spec', 'Sub', 'Guard', 'Reconcile', 'JWrite', 'JRead', 'SWrite', 'SRead', 'FindOrder', 'OnGrid', 'TradeMode', 'ExecMode', 'TypeName', 'Outcome', 'Offset', 'KillFile', 'ReadKeys', 'HmacSha256', 'Caps', 'Bars2', 'Fetch', 'Catalog', 'DayStart', 'PendingSweep', 'UWrite', 'URead'];
   for (const f of ours) if (called.has(f)) assert.ok(defined.has(f), `${f}() is called but not defined`);
   const v = /#property version\s+"([\d.]+)"/.exec(src)[1];
   assert.match(src, new RegExp(`eaVersion\\\\":\\\\"${v.replace('.', '\\.')}\\\\"`), 'eaVersion in hello matches #property version');

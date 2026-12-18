@@ -21,6 +21,8 @@
 //|   (stop, target, partial, close, cancel), and sends BackStage    |
 //|   the broker's own candles and symbol list when asked. New rules |
 //|   need no new EA.                                                |
+//|   1.10: it can also read a page of the Tel Aviv exchange's       |
+//|   disclosure site for BackStage (signed, read-only).             |
 //|   The owner's hard caps (inputs below, set only in MT4): risk    |
 //|   and margin per order, BackStage orders open, daily loss. The   |
 //|   server can never go past them, whatever it signs.              |
@@ -30,7 +32,7 @@
 //| Advisors > "Allow WebRequest for listed URL".                    |
 //+------------------------------------------------------------------+
 #property copyright "BackStage"
-#property version   "1.09"
+#property version   "1.10"
 #property strict
 #include <stdlib.mqh>   // ErrorDescription(): the broker's reason in words, for diagnosing a rejection (EA 1.07)
 
@@ -311,6 +313,7 @@ void PendingSweep() {
    }
 }
 void Bars2(string q);
+void Fetch(string q);
 void Catalog();
 double DayStart();
 bool Hello() {
@@ -331,7 +334,7 @@ bool Hello() {
       + ",\"currency\":" + Q(AccountCurrency()) + ",\"equity\":" + D(AccountEquity(), 2) + ",\"balance\":" + D(AccountBalance(), 2) + ",\"freeMargin\":" + D(AccountFreeMargin(), 2)
       + ",\"leverage\":" + IntegerToString(AccountLeverage()) + ",\"tradeAllowed\":" + B(AccountInfoInteger(ACCOUNT_TRADE_ALLOWED) != 0)
       + ",\"expertEnabled\":" + B(AccountInfoInteger(ACCOUNT_TRADE_EXPERT) != 0) + ",\"terminalTradeAllowed\":" + B(TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) != 0)
-      + ",\"connected\":" + B(IsConnected()) + ",\"liveInput\":" + B(LiveTrading) + ",\"eaVersion\":\"1.09\",\"openOrders\":" + IntegerToString(OrdersTotal()) + ",\"positions\":" + Positions() + ",\"closed\":" + Closed() + ",\"specs\":{" + specs + "},\"search\":{" + search + "}}";
+      + ",\"connected\":" + B(IsConnected()) + ",\"liveInput\":" + B(LiveTrading) + ",\"eaVersion\":\"1.10\",\"openOrders\":" + IntegerToString(OrdersTotal()) + ",\"positions\":" + Positions() + ",\"closed\":" + Closed() + ",\"specs\":{" + specs + "},\"search\":{" + search + "}}";
    string resp;
    if(Post("/hello", body, resp) != 200) return false;
    JsonStrings(resp, "wanted", g_wanted);
@@ -346,6 +349,8 @@ bool Hello() {
    string bq[]; int nb = JsonObjs(resp, "bars", bq);
    for(int b = 0; b < nb && b < 5; b++) Bars2(bq[b]);
    if(JsonGet(resp, "catalog") == "true") Catalog();
+   // 1.10: one page of the Tel Aviv exchange's disclosure site, when BackStage asks (signed; those addresses only)
+   string fq[]; if(JsonObjs(resp, "fetch", fq) > 0) Fetch(fq[0]);
    return true;
 }
 
@@ -468,6 +473,24 @@ void Bars2(string q) {
       s += (s == "" ? "" : ",") + "[" + IntegerToString((long)iTime(sym, tf, i) - off) + "," + D(iOpen(sym, tf, i), dg) + "," + D(iHigh(sym, tf, i), dg) + "," + D(iLow(sym, tf, i), dg) + "," + D(iClose(sym, tf, i), dg) + "," + IntegerToString((long)iVolume(sym, tf, i)) + "]";
    string resp;
    Post("/bars", "{\"instance\":" + Q(g_instance) + ",\"symbol\":" + Q(sym) + ",\"tf\":" + IntegerToString(tf) + ",\"have\":" + IntegerToString(have) + ",\"bars\":[" + s + "]}", resp);
+}
+// 1.10: GET one page for BackStage. Only a signed request, only the Tel Aviv exchange's disclosure addresses, read-only:
+// nothing in the answer is acted on here, it is passed to BackStage as text.
+string g_doneFetch = "";
+void Fetch(string q) {
+   string id = JsonGet(q, "id"), url = JsonGet(q, "url"), expS = JsonGet(q, "expires"), sig = JsonGet(q, "signature");
+   if(id == "" || id == g_doneFetch || StringLen(sig) != 64 || HmacSha256(g_key, "f1|" + id + "|" + url + "|" + expS) != sig) return;
+   if(StringFind(url, "https://mayaapi.tase.co.il/") != 0 && StringFind(url, "https://maya.tase.co.il/") != 0) return;
+   if((long)StringToInteger(expS) < (long)TimeGMT() + g_skew) return;
+   g_doneFetch = id;
+   char data[], result[]; string rh;
+   ResetLastError();
+   int code = WebRequest("GET", url, "User-Agent: Mozilla/5.0\r\nAccept: application/json, text/html\r\nAccept-Language: he-IL,he;q=0.9,en;q=0.8\r\n", 15000, data, result, rh);
+   string body = "";
+   if(code == -1) body = "WebRequest failed (" + IntegerToString(GetLastError()) + "): add the address in Tools > Options > Expert Advisors > Allow WebRequest";
+   else body = CharArrayToString(result, 0, (int)MathMin(ArraySize(result), 250000), CP_UTF8);
+   string resp;
+   Post("/fetched", "{\"instance\":" + Q(g_instance) + ",\"id\":" + Q(id) + ",\"status\":" + IntegerToString(code) + ",\"body\":" + Q(body) + "}", resp);
 }
 // every symbol this account offers: name, description, profit currency, trade mode
 void Catalog() {

@@ -172,6 +172,10 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
     ea.post('/catalog', (req, res) => { const b = req.body || {}, s = v => (typeof v === 'string' ? v.slice(0, 60) : '');
       if (!Array.isArray(b.symbols) || b.symbols.length > 6000) return res.status(400).json({ error: 'at most 6000 symbols' });
       res.json(mt4.catalogIn({ symbols: b.symbols.filter(x => Array.isArray(x) && str(x[0])).map(x => [x[0], s(x[1]), s(x[2]), s(x[3])]) })); });
+    // EA 1.10: a page the EA read for BackStage (text, at most 300,000 characters)
+    ea.post('/fetched', (req, res) => { const b = req.body || {};
+      if (!str(b.id) || !Number.isInteger(b.status) || typeof b.body !== 'string') return res.status(400).json({ error: 'id, status and body are required' });
+      const r = mt4.fetchIn({ id: b.id, status: b.status, body: b.body.slice(0, 300000) }); res.status(r.ok ? 200 : 409).json(r); });
     ea.post('/refused', (req, res) => { const r = mt4.refused({ ticketId: String(req.body?.ticketId || ''), instance: req.body?.instance, reason: req.body?.reason }); res.status(r.ok ? 200 : 409).json(r); });
     ea.post('/result', (req, res) => { const b = req.body || {}, n = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
       const r = mt4.result({ ticketId: String(b.ticketId || ''), instance: b.instance, outcome: b.outcome, brokerTicket: n(b.brokerTicket), orderType: str(b.orderType) ? b.orderType : null, openPrice: n(b.openPrice), lots: n(b.lots),

@@ -33,6 +33,10 @@ export const canonical = t => t.v === '2' ? ['v2', t.id, t.login, t.server, t.sy
 export const sign = (key, t) => createHmac('sha256', key).update(canonical(t)).digest('hex');
 // a protective action for an open position (the position manager, EA 1.07): its own canonical form, signed with the same key
 export const manageCanonical = a => ['m1', a.id, a.ticket, a.kind, a.sl, a.lots, a.fromLots, a.expires].join('|');
+// EA 1.10: a signed request for the EA to GET one page of the Tel Aviv exchange's disclosure site (which blocks the server
+// but not the owner's connection). Only these addresses, in the server and again in the EA.
+export const FETCH_PREFIXES = ['https://mayaapi.tase.co.il/', 'https://maya.tase.co.il/'];
+export const fetchCanonical = f => ['f1', f.id, f.url, f.expires].join('|');
 export const signManage = (key, a) => createHmac('sha256', key).update(manageCanonical(a)).digest('hex');
 const sha = s => createHash('sha256').update(s).digest('hex');
 const dec = step => { const s = String(step); return s.includes('e-') ? +s.split('e-')[1] : (s.split('.')[1] || '').length; };
@@ -213,7 +217,9 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
       const manage = [...(M.pending || []), ...(store.setting('mt4.manage.manual') || [])].filter(a => a.expires > Math.floor(now() / 1000) && !done.has(a.id)).map(({ id, ticket, kind, sl, lots, fromLots, expires, signature }) => ({ id, ticket, kind, sl, lots, fromLots, expires, signature }));
       // EA 1.08: the broker's candles BackStage asked for (each until delivered, at most 10 minutes), and the symbol list
       const bars = (store.setting('mt4.bars.wanted') || []).filter(q => now() - q.at < 10 * 60e3).slice(0, 5).map(({ symbol, tf, count }) => ({ symbol, tf, count }));
-      return { serverTime: Math.floor(now() / 1000), kill: S.kill(), live: S.live(), wanted: wanted(), search: store.setting('mt4.search') || [], inflight, manage, bars, catalog: store.setting('mt4.catalog.wanted') === true };
+      // EA 1.10: pages BackStage asked the EA to read (one a poll, each valid 10 minutes, signed)
+      const fetch = key ? (store.setting('mt4.fetch.wanted') || []).filter(q => q.expires > Math.floor(now() / 1000)).slice(0, 1).map(q => ({ ...q, signature: createHmac('sha256', key).update(fetchCanonical(q)).digest('hex') })) : [];
+      return { serverTime: Math.floor(now() / 1000), kill: S.kill(), live: S.live(), wanted: wanted(), search: store.setting('mt4.search') || [], inflight, manage, bars, catalog: store.setting('mt4.catalog.wanted') === true, fetch };
     },
     /** At most one ticket, claimed once ever, for the allowlisted account that matches it. */
     next({ instance, login, server }) {
@@ -309,6 +315,25 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
       const r = store.setting(`mt4.bars:${symbol}:${tf}`);
       return r ? { at: r.at, have: r.have, bars: r.bars.map(([t, o, h, l, c, v]) => ({ t: t * 1000, o, h, l, c, v })) } : null;
     },
+    /** EA 1.10: ask the EA to GET a page (Maya only). The answer arrives in fetched(id) after its next poll. */
+    wantFetch(url) {
+      url = String(url || '');
+      if (url.length > 300 || /[\s"\\|]/.test(url) || !FETCH_PREFIXES.some(p => url.startsWith(p))) return { ok: false, why: 'only ' + FETCH_PREFIXES.join(' and ') + ' addresses (no spaces, quotes or |)' };
+      const q = { id: randomBytes(6).toString('hex'), url, expires: Math.floor(now() / 1000) + 600 };
+      store.setSetting('mt4.fetch.wanted', [...(store.setting('mt4.fetch.wanted') || []).filter(x => x.expires > Math.floor(now() / 1000)), q].slice(-10));
+      return { ok: true, id: q.id };
+    },
+    /** The EA's answer: kept by id (the last 20), and the request done. The body is outside content: data, never instructions. */
+    fetchIn({ id, status, body }) {
+      const w = store.setting('mt4.fetch.wanted') || [], q = w.find(x => x.id === id);
+      if (!q) return { ok: false, why: 'no such request' };
+      store.setSetting('mt4.fetch.wanted', w.filter(x => x.id !== id));
+      store.setSetting('mt4.fetch.done', [...(store.setting('mt4.fetch.done') || []), { id, url: q.url, at: new Date(now()).toISOString(), status, size: body.length }].slice(-20));
+      store.setSetting(`mt4.fetched:${id}`, { url: q.url, at: new Date(now()).toISOString(), status, body });
+      log(`[mt4] fetched ${q.url}: ${status}, ${body.length} chars`);
+      return { ok: true };
+    },
+    fetched(id) { return id ? store.setting(`mt4.fetched:${id}`) : (store.setting('mt4.fetch.done') || []); },
     wantCatalog() { store.setSetting('mt4.catalog.wanted', true); return { ok: true }; },
     catalogIn({ symbols }) {
       store.setSetting('mt4.catalog', { at: new Date(now()).toISOString(), symbols: symbols.map(([name, description, currency, tradeMode]) => ({ name, description, currency, tradeMode })) });

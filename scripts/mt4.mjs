@@ -81,6 +81,11 @@ try {
     const br = createMt4Bridge({ store, secrets: {}, log: () => {} }), tf = +(b || 1440), got = br.bars(a, tf);
     if (got) console.log(JSON.stringify({ at: got.at, have: got.have, n: got.bars.length, last: got.bars.slice(-3) }));
     else console.log(JSON.stringify(br.wantBars({ symbol: a, tf, count: +(rest[0] || 300) })), '(asked; run again in a few seconds)');
+  } else if (cmd === 'fetch') {
+    // a Maya page through MT4 (EA 1.10): npm run mt4 -- fetch <url> ; then fetch show [id] after a poll
+    const br = createMt4Bridge({ store, secrets: {}, log: () => {} });
+    if (a === 'show') { const r = br.fetched(b); console.log(JSON.stringify(b && r ? { ...r, body: r.body.slice(0, 2000), size: r.body.length } : r, null, 1)); }
+    else console.log(JSON.stringify(br.wantFetch(a)), '(asked; "fetch show <id>" after a few seconds)');
   } else if (cmd === 'catalog') {
     // every symbol Colmex offers (EA 1.08): npm run mt4 -- catalog [search]
     const br = createMt4Bridge({ store, secrets: {}, log: () => {} }), c = store.setting('mt4.catalog');

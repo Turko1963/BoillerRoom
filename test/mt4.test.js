@@ -423,3 +423,20 @@ test('found before the 3-month run: one preview is one order (a double click on 
     assert.equal(twice.status, 409); assert.match(twice.body.error, /already approved/);
   } finally { env.close(); }
 });
+
+test('EA 1.10 fetch: only Maya addresses, signed in hello, the answer kept once', async () => {
+  const env = await setup();
+  try {
+    const { createHmac } = await import('node:crypto'), { fetchCanonical } = await import('../server/broker/mt4.js');
+    assert.equal(env.mt4.wantFetch('https://evil.example/x').ok, false);
+    assert.equal(env.mt4.wantFetch('https://maya.tase.co.il/a b').ok, false);
+    const w = env.mt4.wantFetch('https://mayaapi.tase.co.il/api/report/filter?companyId=604'); assert.ok(w.ok);
+    const h = (await env.hello()).body; assert.equal(h.fetch.length, 1);
+    const f = h.fetch[0]; assert.equal(f.id, w.id); assert.equal(f.signature, createHmac('sha256', KEY).update(fetchCanonical(f)).digest('hex'));
+    assert.equal((await env.call('POST', '/mt4/ea/fetched', { id: 'nope', status: 200, body: 'x' }, TOKEN)).status, 409);
+    assert.equal((await env.call('POST', '/mt4/ea/fetched', { id: f.id, status: 200 }, TOKEN)).status, 400);
+    assert.equal((await env.call('POST', '/mt4/ea/fetched', { id: f.id, status: 200, body: '{"a":1}' }, TOKEN)).status, 200);
+    assert.equal(env.mt4.fetched(f.id).body, '{"a":1}'); assert.equal((await env.hello()).body.fetch.length, 0);
+    assert.equal((await env.call('POST', '/mt4/ea/fetched', { id: f.id, status: 200, body: 'again' }, TOKEN)).status, 409);
+  } finally { await env.close(); }
+});
