@@ -5,6 +5,8 @@
 //
 // The limits (AUTO) are hard: the owner changes them in code, not in the room. Off unless `npm run mt4 -- auto on`.
 import { estimate, reviewScan, logReview } from './scanreview.js';
+import { sideOf } from './scanplus.js';
+import { logFunnel } from './funnel.js';
 
 export const AUTO = {
   riskPct: { value: 0.5, why: 'Risk per automatic order: 0.5% of equity to the stop (half of a hand-approved order).' },
@@ -68,6 +70,12 @@ export async function autoRun({ market, out, alerts }, { store, mt4, ask, runRou
   const term = mt4.terminal(), today = dayOf(now);
   let day = store.setting('auto.day');
   if (day?.date !== today) { day = { date: today, equity: term?.equity ?? null, trades: [] }; store.setSetting('auto.day', day); }
+  // the funnel (server/engine/funnel.js): every name with an allowed setup, at each stage it reaches, graded 10 sessions later
+  const K = new Map((out?.candidates || []).map(k => [k.symbol, k])), A = new Set((alerts || []).map(a => a.symbol));
+  const F = (stage, symbol, passed, reason) => { const k = K.get(symbol), al = (alerts || []).find(a => a.symbol === symbol);
+    try { logFunnel(store, { market, symbol, side: al?.side || (k && sideOf(k)) || 'long', stage, passed, reason, price: k?.price ?? al?.price, now }); } catch (e) { log(`[auto] funnel: ${e.message}`); } };
+  for (const k of out?.candidates || []) if ((k.setups || []).some(x => x.allowed))
+    F('setup', k.symbol, A.has(k.symbol), A.has(k.symbol) ? 'flagged after the open' : [k.broker?.tradable === false ? 'not on Colmex' : null, k.fit && k.fit.status !== 'fits' ? `fit: ${k.fit.why}` : null, k.openCheck && k.openCheck.state !== 'valid' ? `open check: ${k.openCheck.why}` : null].filter(Boolean).join(' ') || 'not flagged');
   if (!alerts?.length) { note(null, 'nothing flagged after the open'); return finish(); }
   const pre = gate({ auto, live: mt.live, kill: mt.kill, terminal: term, day, market });
   if (!pre.ok) { note(null, 'no order: ' + pre.why.join(' ')); return finish(); }
@@ -81,6 +89,7 @@ export async function autoRun({ market, out, alerts }, { store, mt4, ask, runRou
   try { review = await reviewScan(outA, { ask }); logReview(store, review, outA, { who: 'auto', now }); }
   catch (e) { note(null, 'no order: the AI review failed (' + String(e.message).slice(0, 160) + ')'); return finish(); }
   note(null, `AI review: ${review.picks.filter(p => p.verdict === 'debate').length} of ${review.names} up for a debate, $${review.usd}`, { usd: review.usd });
+  for (const a of alerts) { const pk = review.picks.find(x => x.symbol === a.symbol); F('review', a.symbol, pk?.verdict === 'debate', pk ? `${pk.verdict}: ${pk.why || ''}` : 'not in the review'); }
   const names = pickNames(alerts, review);
   if (!names.length) { note(null, 'no order: the AI review put none of the flagged names up for a debate'); return finish(); }
   const held = new Set((term?.positions || []).map(p => p.symbol));
@@ -93,22 +102,25 @@ export async function autoRun({ market, out, alerts }, { store, mt4, ask, runRou
     let round;
     try { round = await runRound(`Is ${a.symbol} a trade right now?`); } catch (e) { note(a.symbol, 'skipped: the debate failed (' + String(e.message).slice(0, 120) + ')'); continue; }
     const want = a.side === 'short' ? 'sell' : 'buy';
+    F('debate', a.symbol, round.tradePlan?.side === want, `${round.direction || 'no trade'} at ${round.vote?.score ?? round.net ?? '?'}${round.vote?.overrides?.length ? ': ' + round.vote.overrides.map(o => o.why).join(' ') : ''}`);
     if (round.tradePlan?.side !== want) { note(a.symbol, `skipped: the Rules debate said ${round.direction || round.ticket?.side || 'no trade'}, not ${a.side}`, { roundId: round.id }); continue; }
     // Wall Street: the tighter stop (AUTO.us.stopAtr, as the scan's fit measured it) and its own risk
     const us = market === 'US', U = V('us'), risk = us ? U.riskPct : V('riskPct'), cap = us ? U.riskPct : 0;
     if (us && round.tradePlan && a.stopPct > 0) { const e = round.tradePlan.entry, d = round.tradePlan.side === 'sell' ? -1 : 1, tight = +(e * (1 - d * a.stopPct / 100)).toFixed(4);
       if (d * (e - tight) < d * (e - round.tradePlan.stop)) round.tradePlan = { ...round.tradePlan, stop: tight, stopNote: `${U.stopAtr} ATR (Wall Street, automatic)` }; }
     const fx = await fxFor(round), p = mt4.preview(round, { fx, riskPct: risk, riskCap: cap });
-    if (!p.ok) { note(a.symbol, 'skipped: ' + (p.blocked || []).join(' '), { roundId: round.id }); continue; }
+    if (!p.ok) { F('order', a.symbol, false, 'preview: ' + (p.blocked || []).join(' ')); note(a.symbol, 'skipped: ' + (p.blocked || []).join(' '), { roundId: round.id }); continue; }
     const value = notionalOf(p), eq = p.account?.equity;
     if (us ? !(eq > 0 && p.margin >= 0 && p.margin / eq * 100 <= U.maxMarginPct) : (!(value > 0 && eq > 0) || value / eq * 100 > V('maxNotionalPct'))) {
+      F('order', a.symbol, false, us ? `margin ${p.margin} over ${U.maxMarginPct}%` : `value ${value} over ${V('maxNotionalPct')}%`);
       note(a.symbol, us ? `skipped: the order's margin ${p.margin ?? '?'} is over ${U.maxMarginPct}% of equity` : `skipped: the order's value ${value ?? '?'} ${p.account?.currency || ''} is over ${V('maxNotionalPct')}% of equity`, { roundId: round.id }); continue; }
     try {
       const t = mt4.approve(round, { previewId: p.id, previewHash: p.hash, who: 'auto (rules + Sonnet review)', fx, riskPct: risk, riskCap: cap });
       store.setSetting('auto.day', { ...day, trades: [...day.trades, { market, symbol: a.symbol, colmex: a.colmex, ticketId: t.ticketId, at: new Date(now).toISOString() }] });
       inflight++; held.add(a.colmex);
+      F('order', a.symbol, true, `sent: ${t.order.side} ${t.order.lots} ${t.order.symbol}`);
       note(a.symbol, `sent: ${t.order.side} ${t.order.lots} ${t.order.symbol}, stop ${t.order.sl}, target ${t.order.tp}, risk ${p.risk.atStop} ${p.risk.currency}, value ${value}`, { roundId: round.id, ticketId: t.ticketId });
-    } catch (e) { note(a.symbol, 'not approved: ' + String(e.message).slice(0, 200), { roundId: round.id }); }
+    } catch (e) { F('order', a.symbol, false, 'not approved: ' + String(e.message).slice(0, 150)); note(a.symbol, 'not approved: ' + String(e.message).slice(0, 200), { roundId: round.id }); }
   }
   return finish();
 }

@@ -118,6 +118,8 @@ if (market.name === 'live' && market.scanSources && process.env.SIGNAL_SCANS !==
     }, 60e3).unref();
   }
   // the AI reviews' picks, graded like the signals
+  { const { gradeFunnel } = await import('./engine/funnel.js');
+    setInterval(() => gradeFunnel({ store, market }).then(r => r.graded && console.log(`[funnel] graded ${r.graded} row(s)`)).catch(e => console.warn('[funnel]', e.message)), 30 * 60e3).unref(); }
   setInterval(() => gradeReviews({ store, market }).then(r => r.graded && console.log(`[reviews] graded ${r.graded} pick(s)`)).catch(e => console.warn('[reviews]', e.message)), 30 * 60e3).unref();
   setTimeout(() => { gradeS(); tick(); }, 2 * 60e3).unref();
   setInterval(gradeS, 30 * 60e3).unref();

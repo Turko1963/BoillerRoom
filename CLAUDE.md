@@ -131,6 +131,14 @@ Keep that contract. If you change the shape of the round, update the frontend in
   `POST /api/mt4/ea/managed` records each as a `manage` event. Half that would break the broker's minimum (Colmex US 10
   shares) is skipped and the whole position trails. Earnings are not used here. EA 1.07 also sends `diag` with `submitting`
   and `ErrorDescription()` with a rejection. `test/mt4manage.test.js`.
+  EA 1.07 is meant to be the last EA: every decision lives in BackStage, the EA only verifies and runs signed orders and actions
+  (`stop` tighter only, `target`, `partial`, `close`). The owner's own commands: `mt4.command()` (setting `mt4.manage.manual`,
+  valid 10 min), `npm run mt4 -- close <ticket> | stop <ticket> <price> | target <ticket> <price>`. New rules = server code only.
+
+- Funnel log (the owner's "very important for learning", 2026-12-19): `server/engine/funnel.js` (`logFunnel`, `gradeFunnel`,
+  `funnelStats`), tables `auto_funnel` and `auto_funnel_outcomes` (append-only). autoRun logs every name at each stage (setup,
+  review, debate, order) passed or dropped with the reason; graded 10 sessions forward against SPY / TA35 (clock every 30 min);
+  a verdict per stage only after 20 of each. `GET /api/mt4/funnel?since=`, `npm run mt4 -- funnel [since]`. `test/funnel.test.js`.
 
 ## Reporting to the owner (his request, 2026-12-18: "keep it this way")
 

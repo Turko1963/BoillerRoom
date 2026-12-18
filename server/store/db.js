@@ -262,6 +262,19 @@ export function openStore(path) {
     CREATE TRIGGER IF NOT EXISTS mt4_equity_no_delete BEFORE DELETE ON mt4_equity BEGIN SELECT RAISE(ABORT, 'written once'); END;
     CREATE TRIGGER IF NOT EXISTS mt4_closed_no_update BEFORE UPDATE ON mt4_closed BEGIN SELECT RAISE(ABORT, 'written once'); END;
     CREATE TRIGGER IF NOT EXISTS mt4_closed_no_delete BEFORE DELETE ON mt4_closed BEGIN SELECT RAISE(ABORT, 'written once'); END;
+    -- the auto-trader's funnel (the owner's decision, 2026-12-19): every name with an allowed setup, at each stage it reached,
+    -- passed or dropped with the reason, graded 10 sessions later against its benchmark. Written once, never changed.
+    CREATE TABLE IF NOT EXISTS auto_funnel (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, date TEXT NOT NULL, market TEXT NOT NULL, symbol TEXT NOT NULL, side TEXT NOT NULL,
+      stage TEXT NOT NULL, passed INTEGER NOT NULL, reason TEXT, price REAL NOT NULL, benchmark TEXT, UNIQUE (date, symbol, stage)
+    );
+    CREATE TABLE IF NOT EXISTS auto_funnel_outcomes (
+      funnel_id INTEGER PRIMARY KEY, graded_at TEXT NOT NULL, status TEXT NOT NULL, exit_date TEXT, ret REAL, bench_ret REAL, excess REAL
+    );
+    CREATE TRIGGER IF NOT EXISTS auto_funnel_no_update BEFORE UPDATE ON auto_funnel BEGIN SELECT RAISE(ABORT, 'written once'); END;
+    CREATE TRIGGER IF NOT EXISTS auto_funnel_no_delete BEFORE DELETE ON auto_funnel BEGIN SELECT RAISE(ABORT, 'written once'); END;
+    CREATE TRIGGER IF NOT EXISTS auto_funnel_outcomes_no_update BEFORE UPDATE ON auto_funnel_outcomes BEGIN SELECT RAISE(ABORT, 'written once'); END;
+    CREATE TRIGGER IF NOT EXISTS auto_funnel_outcomes_no_delete BEFORE DELETE ON auto_funnel_outcomes BEGIN SELECT RAISE(ABORT, 'written once'); END;
     -- every attempt at the members' code
     CREATE TABLE IF NOT EXISTS auth_attempts (
       ts          INTEGER NOT NULL,
@@ -461,6 +474,12 @@ export function openStore(path) {
     mt4Tickets: (limit = 50) => db.prepare('SELECT id FROM mt4_tickets ORDER BY created_at DESC LIMIT ?').all(limit).map(r => r.id),
     // one row per step; a second claim, submission, result, fill or review of the same ticket is refused (returns false)
     mt4Event: e => { try { db.prepare('INSERT INTO mt4_events (ticket_id, kind, instance, at, data) VALUES (?, ?, ?, ?, ?)').run(e.ticketId, e.kind, e.instance || null, e.at, JSON.stringify(e.data || {})); return true; } catch (x) { if (/UNIQUE/.test(x.message)) return false; throw x; } },
+    funnelLog: f => db.prepare('INSERT OR IGNORE INTO auto_funnel (at, date, market, symbol, side, stage, passed, reason, price, benchmark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(f.at, f.date, f.market, f.symbol, f.side, f.stage, f.passed ? 1 : 0, f.reason ?? null, f.price, f.benchmark ?? null).changes > 0,
+    funnelUngraded: before => db.prepare('SELECT f.* FROM auto_funnel f LEFT JOIN auto_funnel_outcomes o ON o.funnel_id = f.id WHERE o.funnel_id IS NULL AND f.date <= ? ORDER BY f.id').all(before),
+    funnelOutcome: o => db.prepare('INSERT OR IGNORE INTO auto_funnel_outcomes (funnel_id, graded_at, status, exit_date, ret, bench_ret, excess) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(o.funnelId, o.gradedAt, o.status, o.exitDate ?? null, o.ret ?? null, o.benchRet ?? null, o.excess ?? null).changes > 0,
+    funnelRows: (since = '0000') => db.prepare('SELECT f.*, o.status, o.exit_date, o.ret, o.bench_ret, o.excess FROM auto_funnel f LEFT JOIN auto_funnel_outcomes o ON o.funnel_id = f.id WHERE f.date >= ? ORDER BY f.id').all(since),
     mt4Equity: e => db.prepare('INSERT OR IGNORE INTO mt4_equity (date, at, equity, balance) VALUES (?, ?, ?, ?)').run(e.date, e.at, e.equity ?? null, e.balance ?? null).changes > 0,
     mt4EquitySince: date => db.prepare('SELECT date, at, equity, balance FROM mt4_equity WHERE date >= ? ORDER BY date').all(date),
     mt4Closed: c => db.prepare('INSERT OR IGNORE INTO mt4_closed (ticket, seen_at, symbol, type, lots, magic, comment, open_time, open_price, close_time, close_price, sl, tp, profit, swap, commission) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')

@@ -68,3 +68,18 @@ test('the bridge signs the actions for the EA, hands each out until answered, an
     clock += 3 * 60e3; assert.equal(mt4.managed({ id: 'nope' }).ok, false);
   } finally { srv.close(); store.close(); }
 });
+
+test('the owner\'s own command (close, stop, target) is signed by the server and handed to the EA: no new EA needed', () => {
+  const store = openStore(':memory:'), mt4 = createMt4Bridge({ store, secrets: { eaToken: 'tok-not-a-secret-123', ticketKey: 'key-not-a-secret-123' }, now: () => at(2), log: () => {} });
+  try {
+    store.setSetting('mt4.terminal', { positions: [pos({ price: 106 })], specs: { 'X#': spec } });
+    assert.equal(mt4.command({ ticket: 77, kind: 'close' }).ok, false, 'only an open BackStage position');
+    assert.equal(mt4.command({ ticket: 9, kind: 'target' }).ok, false, 'a target needs a price');
+    assert.equal(mt4.command({ ticket: 9, kind: 'buy' }).ok, false);
+    const t = mt4.command({ ticket: 9, kind: 'target', level: 115 }); assert.equal(t.ok, true);
+    const a = store.setting('mt4.manage.manual').find(x => x.id === t.id);
+    assert.equal(a.sl, '115.00'); assert.equal(a.signature, signManage('key-not-a-secret-123', { ...a, expires: String(a.expires) }));
+    assert.equal(mt4.managed({ instance: 'ea-1', id: t.id, ok: true, message: 'target moved' }).ok, true);
+    assert.equal(store.mt4Events('aaaaaaaaaaaa').length, 0, 'no such BackStage ticket stored: nothing to attach');
+  } finally { store.close(); }
+});

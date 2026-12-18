@@ -205,7 +205,7 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
         return sub && sub.instance === body.instance && !ev.some(e => ['result', 'reconciled', 'needs_review'].includes(e.kind)); });
       // EA 1.07: the position manager's protective actions, signed, each valid 2 minutes and executed once
       const M = store.setting('mt4.manage') || {}, done = new Set((store.setting('mt4.manage.done') || []).map(d => d.id));
-      const manage = (M.pending || []).filter(a => a.expires > Math.floor(now() / 1000) && !done.has(a.id)).map(({ id, ticket, kind, sl, lots, fromLots, expires, signature }) => ({ id, ticket, kind, sl, lots, fromLots, expires, signature }));
+      const manage = [...(M.pending || []), ...(store.setting('mt4.manage.manual') || [])].filter(a => a.expires > Math.floor(now() / 1000) && !done.has(a.id)).map(({ id, ticket, kind, sl, lots, fromLots, expires, signature }) => ({ id, ticket, kind, sl, lots, fromLots, expires, signature }));
       return { serverTime: Math.floor(now() / 1000), kill: S.kill(), live: S.live(), wanted: wanted(), search: store.setting('mt4.search') || [], inflight, manage };
     },
     /** At most one ticket, claimed once ever, for the allowlisted account that matches it. */
@@ -276,14 +276,31 @@ export function createMt4Bridge({ store, secrets, now = () => Date.now(), log = 
       for (const a of pending) say(`[mt4] manage #${a.ticket} (${a.bsId}): ${a.kind}${a.sl ? ' stop ' + a.sl : ''}${a.lots ? ' ' + a.lots + ' lots' : ''}: ${a.why}`);
       return { pending, notes };
     },
+    /**
+     * The owner's own command for an open BackStage position, from the server (npm run mt4 -- close|stop|target, or an owner
+     * decision in code): signed like the manager's, valid 10 minutes. The EA still refuses a wider stop or a bigger size.
+     */
+    command({ ticket, kind, level = null, why = 'the owner\'s command' }) {
+      const term = store.setting('mt4.terminal'), p = (term?.positions || []).find(x => x.ticket === +ticket && x.magic === magic);
+      if (!key) return { ok: false, why: 'no ticket key' };
+      if (!p) return { ok: false, why: `no open BackStage position #${ticket} in the terminal's last report` };
+      if (!['close', 'stop', 'target'].includes(kind)) return { ok: false, why: 'kind must be close, stop or target' };
+      if (kind !== 'close' && !(+level > 0)) return { ok: false, why: 'a price is required' };
+      const d = term.specs?.[p.symbol]?.digits ?? 4, bsId = (/BS:([0-9a-f]{12})/.exec(p.comment || '') || [])[1] || null;
+      const x = { id: randomBytes(6).toString('hex'), ticket: String(p.ticket), kind, sl: kind === 'close' ? '' : (+level).toFixed(d), lots: kind === 'close' ? String(p.lots) : '', fromLots: '', expires: String(Math.floor(now() / 1000) + 600) };
+      const a = { ...x, expires: +x.expires, signature: signManage(key, x), bsId, why };
+      store.setSetting('mt4.manage.manual', [...(store.setting('mt4.manage.manual') || []).filter(m => m.expires > Math.floor(now() / 1000)), a]);
+      log(`[mt4] owner command #${p.ticket}: ${kind}${x.sl ? ' ' + x.sl : ''} (${why})`);
+      return { ok: true, id: a.id };
+    },
     /** The EA's answer for one protective action: kept as an event of the BackStage ticket, and never handed out again. */
     managed({ instance, id, ok, error = null, message = null, newTicket = null }) {
-      const a = (store.setting('mt4.manage')?.pending || []).find(x => x.id === id);
+      const a = [...(store.setting('mt4.manage')?.pending || []), ...(store.setting('mt4.manage.manual') || [])].find(x => x.id === id);
       if (!a) return { ok: false, why: 'unknown action' };
       const done = store.setting('mt4.manage.done') || [];
       if (done.some(d => d.id === id)) return { ok: true, already: true };
       store.setSetting('mt4.manage.done', [...done, { id, at: new Date(now()).toISOString() }].slice(-300));
-      store.mt4Event({ ticketId: a.bsId, kind: 'manage', instance, at: new Date(now()).toISOString(), data: { id, brokerTicket: +a.ticket, action: a.kind, sl: a.sl || null, lots: a.lots || null, why: a.why, ok: !!ok, error, message, newTicket } });
+      if (a.bsId && store.mt4Ticket(a.bsId)) store.mt4Event({ ticketId: a.bsId, kind: 'manage', instance, at: new Date(now()).toISOString(), data: { id, brokerTicket: +a.ticket, action: a.kind, sl: a.sl || null, lots: a.lots || null, why: a.why, ok: !!ok, error, message, newTicket } });
       log(`[mt4] manage #${a.ticket} ${a.kind}: ${ok ? 'done' : 'failed'}${error ? ' (error ' + error + (message ? ': ' + message : '') + ')' : ''}`);
       return { ok: true };
     },

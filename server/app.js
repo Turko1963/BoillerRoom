@@ -30,6 +30,7 @@ import { enrich, alertsFrom, accountArgs } from './engine/scanplus.js';
 import { estimate as reviewEstimate, reviewScan, logReview, reviewStats, REVIEW, REVIEW_MODEL } from './engine/scanreview.js';
 import * as geminiAi from './ai/gemini.js';
 import { autoRun, autoStatus, trialReport, AUTO } from './engine/autotrade.js';
+import { funnelStats } from './engine/funnel.js';
 
 const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 // The room is served only behind a session, so it lives outside public/.
@@ -469,6 +470,9 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
     runRound: brief => runRound({ brief, mode: 'trader', brain: 'rules', member: 'auto' }) });
   api.get('/mt4/auto', mt4On, (req, res) => res.json({ ...autoStatus(store, mt4), watchdog: watchdogNow(), trial: trialReport(store, mt4) }));
   api.get('/mt4/trial', mt4On, (req, res) => res.json(trialReport(store, mt4)));
+  // the auto-trader's funnel: per market and stage, the names passed and dropped and how each group did 10 sessions later
+  api.get('/mt4/funnel', (req, res) => { const since = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.since || '')) ? String(req.query.since) : '0000';
+    const rows = store.funnelRows(since); res.set('Cache-Control', 'no-store').json({ since, rows: rows.length, stats: funnelStats(rows), recent: rows.slice(-50).reverse() }); });
   // the switch from the room: on only by an admin (the owner, signed in with their own code) who types the account number;
   // off by any trader. The limits stay in code. The kill switch and live execution still apply.
   api.post('/mt4/auto', mt4On, trade, (req, res) => {

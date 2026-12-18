@@ -76,6 +76,14 @@ try {
       if (!allow.some(x => x.login === typed)) throw new Error('Not turned on: the number does not match the allowlist.');
       set('mt4.live', { on: true, at: new Date().toISOString(), by: 'owner (terminal)', brokerApproval: approval, account: typed }); console.log('Live execution ON. Each order still needs its own approval in BackStage, and LiveTrading=true in the EA.');
     } else throw new Error('usage: live on "<broker approval>" | live off');
+  } else if (cmd === 'close' || cmd === 'stop' || cmd === 'target') {
+    // the owner's command for an open position: npm run mt4 -- close <broker ticket> | stop <ticket> <price> | target <ticket> <price>
+    if (!process.env.MT4_TICKET_KEY) { console.log('MT4_TICKET_KEY is not set here (run it where .env is loaded)'); process.exit(1); }
+    const br = createMt4Bridge({ store, secrets: { ticketKey: process.env.MT4_TICKET_KEY } });
+    console.log(JSON.stringify(br.command({ ticket: a, kind: cmd, level: b != null ? +b : null, why: 'the owner, from the terminal' })));
+  } else if (cmd === 'funnel') {
+    const { funnelStats } = await import('../server/engine/funnel.js'), rows = store.funnelRows(a || '0000');
+    console.log(JSON.stringify({ rows: rows.length, stats: funnelStats(rows) }, null, 2));
   } else if (cmd === 'auto') {
     // the auto-trader (server/engine/autotrade.js): its limits are in code; this only turns it on or off
     if (a === 'off') { set('auto', { on: false, at: new Date().toISOString(), by: 'owner (terminal)' }); console.log('Automatic trading OFF. Open positions are not touched.'); }

@@ -16,6 +16,9 @@
 //|   7. manage (1.07): BackStage's signed protective actions for     |
 //|      its open positions: a tighter stop, half off, or a close.   |
 //|      Checked here: never a wider stop, never more lots.          |
+//|   From 1.07 every decision is BackStage's: this EA only checks  |
+//|   and executes signed orders and actions (stop, target, partial, |
+//|   close), so new rules need no new EA.                           |
 //|                                                                  |
 //| Secrets: the keys file (or inputs), never in code,               |
 //| never printed. Add the BackStage URL in Tools > Options > Expert |
@@ -395,6 +398,13 @@ void Manage(string a) {
       bool ok = OrderModify(ticket, OrderOpenPrice(), sl, OrderTakeProfit(), 0, clrNONE); int e = ok ? 0 : GetLastError();
       Managed(id, ok, e, ok ? "stop moved to " + slS : ErrorDescription(e), 0);
       Print("BackStage: #", ticket, " stop ", ok ? "moved to " + slS : "not moved (error " + IntegerToString(e) + ")");
+   } else if(kind == "target") {
+      // a new target (the level travels in the "sl" field of the signed action): on the profit side, outside the minimum distance
+      double tp = StringToDouble(slS);
+      if(!(tp > 0) || dir * (tp - ref) <= minDist) { Managed(id, false, 0, "the target is not beyond the price by the broker's minimum distance", 0); return; }
+      bool ok = OrderModify(ticket, OrderOpenPrice(), cur, tp, 0, clrNONE); int e = ok ? 0 : GetLastError();
+      Managed(id, ok, e, ok ? "target moved to " + slS : ErrorDescription(e), 0);
+      Print("BackStage: #", ticket, " target ", ok ? "moved to " + slS : "not moved (error " + IntegerToString(e) + ")");
    } else if(kind == "partial" || kind == "close") {
       double lots = kind == "close" ? OrderLots() : StringToDouble(lotsS), step = MarketInfo(sym, MODE_LOTSTEP);
       if(kind == "partial" && (MathAbs(OrderLots() - StringToDouble(fromS)) > step / 2 || !(lots > 0) || lots >= OrderLots() || !OnGrid(lots, step))) { Managed(id, false, 0, "the position's size changed or the part does not fit: not closed", 0); return; }
