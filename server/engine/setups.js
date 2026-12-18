@@ -82,12 +82,17 @@ export const ALLOWED = {
   'trend-down': ['trend-breakdown'],
   'risk-off': ['trend-breakdown'],
   'high-vol': [],
+  // the benchmark's own volatility jumped but the VIX is calm (the owner's decision, 2026-12-18): the two setups that buy
+  // strength or a pullback inside an uptrend, at the same fixed risk per trade
+  choppy: ['relative-strength', 'pullback-uptrend'],
   unknown: []
 };
 
 /**
  * The regime of a market, from its benchmark's candles (and the VIX for the US when known):
- *   high-vol    the benchmark's 20-day volatility is 1.5x its 6-month level or more (or the VIX is above 30)
+ *   high-vol    the VIX is above 30, or the benchmark's 20-day volatility is 1.5x its 6-month level or more and the VIX
+ *               (when known) is above 22
+ *   choppy      that volatility jump with a calm VIX (22 or under): only the two conservative setups
  *   risk-off    below its 200-day average with the VIX above 20 (US), or below the 200-day and falling over 20 sessions
  *   trend-up    above its 50 and 200-day averages, with the 50 above the 200
  *   trend-down  below both averages, with the 50 below the 200
@@ -98,11 +103,12 @@ export function regimeOf(bench, { vix = null } = {}) {
   const f = bench && features(bench);
   if (!f || f.sma200 == null) return { label: 'unknown', why: 'Not enough benchmark history (200 sessions needed).', eventWeek: 'not detected: no economic calendar is connected' };
   const fell = f.price < bench.at(-21).c, num = { price: r2(f.price), sma50: r2(f.sma50), sma200: r2(f.sma200), vol20: r2(f.vol20), vol120: r2(f.vol120), vix };
-  const label = f.volSpike >= 1.5 || (vix != null && vix > 30) ? 'high-vol'
+  const label = (vix != null && vix > 30) || (f.volSpike >= 1.5 && (vix == null || vix > 22)) ? 'high-vol'
+    : f.volSpike >= 1.5 ? 'choppy'
     : !f.aboveSma200 && ((vix != null && vix > 20) || fell) ? 'risk-off'
     : f.aboveSma50 && f.aboveSma200 && f.sma50 > f.sma200 ? 'trend-up'
     : !f.aboveSma50 && !f.aboveSma200 && f.sma50 < f.sma200 ? 'trend-down' : 'range';
-  const why = { 'high-vol': `Volatility ${r2(f.vol20)}% against ${r2(f.vol120)}% over 6 months${vix != null ? `, VIX ${vix}` : ''}.`,
+  const why = { choppy: `Volatility ${r2(f.vol20)}% against ${r2(f.vol120)}% over 6 months, but the VIX is calm at ${vix}: only relative strength and pullbacks.`, 'high-vol': `Volatility ${r2(f.vol20)}% against ${r2(f.vol120)}% over 6 months${vix != null ? `, VIX ${vix}` : ''}.`,
     'risk-off': `Below its 200-day average (${r2(f.sma200)})${vix != null ? ` with the VIX at ${vix}` : ''}${fell ? ', and lower than 20 sessions ago' : ''}.`,
     'trend-up': `Above its 50-day (${r2(f.sma50)}) and 200-day (${r2(f.sma200)}) averages.`, 'trend-down': `Below its 50-day (${r2(f.sma50)}) and 200-day (${r2(f.sma200)}) averages.`,
     range: 'Between its averages: no clear trend.' }[label];

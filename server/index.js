@@ -96,6 +96,21 @@ if (market.name === 'live' && market.scanSources && process.env.SIGNAL_SCANS !==
         if (mt4) for (const x of r) await app.locals.autoRun({ market: x.market, out: x.out, alerts: x.found }).catch(e => console.warn('[auto]', e.message)); })
       .catch(e => console.warn('[open scan]', e.message));
     if (cx) setInterval(opens, 5 * 60e3).unref();
+    // an owner's one-off re-scan of a market now (owner-decisions.json, "rescan": "US" or "TASE"), once, a minute after start
+    if (cx && mt4) setTimeout(async () => {
+      const { readFileSync } = await import('node:fs');
+      for (const d of JSON.parse(readFileSync(new URL('./engine/owner-decisions.json', import.meta.url), 'utf8'))) {
+        if (!d?.id || !['US', 'TASE'].includes(d.rescan) || (store.setting('auto.decisions') || []).includes(d.id)) continue;
+        store.setSetting('auto.decisions', [...(store.setting('auto.decisions') || []), d.id]);
+        try { const fx = await market.fx('ILS', 'USD').catch(() => null);
+          const r = await openScan({ store, market, scan, universe: cx, settings: settingsOf(), ilsUsd: fx?.rate ?? null, demoted: demotedRules(ruleStats(store.gradedSignals())), force: [d.rescan] });
+          const x = r.find(y => y.market === d.rescan);
+          if (!x) { console.warn(`[open scan] owner re-scan ${d.id}: the ${d.rescan} session is not open`); continue; }
+          console.log(`[open scan] owner re-scan ${d.id}: ${x.market}: ${x.names} names, ${x.alerts} alert(s)`);
+          await app.locals.autoRun({ market: x.market, out: x.out, alerts: x.found });
+        } catch (e) { console.warn(`[open scan] owner re-scan ${d.id}:`, e.message); }
+      }
+    }, 60e3).unref();
   }
   // the AI reviews' picks, graded like the signals
   setInterval(() => gradeReviews({ store, market }).then(r => r.graded && console.log(`[reviews] graded ${r.graded} pick(s)`)).catch(e => console.warn('[reviews]', e.message)), 30 * 60e3).unref();

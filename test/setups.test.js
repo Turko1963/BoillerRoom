@@ -60,6 +60,9 @@ test('the regime of a market, from its benchmark; the VIX can make it high-vol o
   assert.equal(regimeOf(bars(walk(260, 0.002)), { vix: 34 }).label, 'high-vol');
   const calm = walk(230, 0.001, 100, 0.002), wild = calm.concat(Array.from({ length: 30 }, (_, i) => calm.at(-1) * (1 + (i % 2 ? 0.05 : -0.05))));
   assert.equal(regimeOf(bars(wild)).label, 'high-vol');
+  assert.equal(regimeOf(bars(wild), { vix: 25 }).label, 'high-vol');
+  assert.equal(regimeOf(bars(wild), { vix: 18 }).label, 'choppy', 'a volatility jump with a calm VIX');
+  assert.deepEqual(ALLOWED.choppy, ['relative-strength', 'pullback-uptrend']);
   const r = regimeOf(bars(walk(100, 0.002)));
   assert.equal(r.label, 'unknown');
   assert.match(regimeOf(bars(walk(260, 0.002))).eventWeek, /not detected/, 'no calendar: said, not guessed');

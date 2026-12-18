@@ -123,3 +123,11 @@ test('the daily limit counts each market apart', () => {
   assert.equal(gate({ ...base, day, market: 'US' }).ok, true);
   assert.equal(gate({ ...base, day: { ...day, trades: [{ symbol: 'old' }, ...day.trades.slice(1)] }, market: 'US' }).ok, true);
 });
+
+test('the scan checks the fit at the auto-trader\'s risk when it is on', async () => {
+  const { accountArgs, AUTO_RISK_PCT } = await import('../server/engine/scanplus.js');
+  assert.equal(AUTO_RISK_PCT, AUTO.riskPct.value);
+  const S = { 'mt4.riskPct': 1 }, store = { setting: k => S[k] };
+  assert.equal(accountArgs(store).riskPct, 1);
+  S.auto = { on: true }; assert.equal(accountArgs(store).riskPct, 0.5);
+});

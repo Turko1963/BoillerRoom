@@ -62,7 +62,10 @@ export function adjustFor({ g, events, levels, mode, kind }) {
   const a = { sizeMult: 1, buyAt: 0.12, shortAt: -0.12, convPenalty: 0, notes: [], levels: levels ? { long: levels.long, short: levels.short } : null, minRR: 1.5 };
   if (g?.available) {
     const label = labelFor(g, kind);
-    if (label === 'risk-off') {
+    // a Tel Aviv share: the US backdrop is shown, but its own market (the scanner's TA-35 regime) sets the bar
+    // (the owner's decision, 2026-12-18)
+    if (label === 'risk-off' && g.foreign) a.notes.push(`${regimeLine(g, kind)}; this is a Tel Aviv share, so the US backdrop does not raise the bar or cut the size.`);
+    else if (label === 'risk-off') {
       a.sizeMult *= 0.5; a.buyAt = 0.2; a.convPenalty += 5;
       a.notes.push({ trade: `${regimeLine(g, kind)}, so we trade at half size and needed a stronger case to buy.`, hold: `${regimeLine(g, kind)}, so the bar for buying is higher and any trade would be at half size.` });
     } else if (label === 'risk-on') a.notes.push(`${regimeLine(g, kind)}, a supportive backdrop.`);

@@ -72,10 +72,12 @@ export async function autoRun({ market, out, alerts }, { store, mt4, ask, runRou
   if (!pre.ok) { note(null, 'no order: ' + pre.why.join(' ')); return finish(); }
   // the AI review: within the day's budget, or no automatic order (the review is the second opinion the owner asked for)
   if (!ask) { note(null, 'no order: Claude is not set up on the server, so there is no AI review'); return finish(); }
-  const spent = store.scanReviewSpendSince(today), est = estimate(out).usd;
+  // the review sees only the names flagged after the open (the owner's decision, 2026-12-18): the others cannot become an order
+  const flagged = new Set(alerts.map(a => a.symbol)), outA = { ...out, candidates: (out?.candidates || []).filter(k => flagged.has(k.symbol)) };
+  const spent = store.scanReviewSpendSince(today), est = estimate(outA).usd;
   if (spent + est > V('aiUsdPerDay')) { note(null, `no order: the AI review would cost about $${est}, and $${r2(spent)} of today's $${V('aiUsdPerDay')} is spent`); return finish(); }
   let review;
-  try { review = await reviewScan(out, { ask }); logReview(store, review, out, { who: 'auto', now }); }
+  try { review = await reviewScan(outA, { ask }); logReview(store, review, outA, { who: 'auto', now }); }
   catch (e) { note(null, 'no order: the AI review failed (' + String(e.message).slice(0, 160) + ')'); return finish(); }
   note(null, `AI review: ${review.picks.filter(p => p.verdict === 'debate').length} of ${review.names} up for a debate, $${review.usd}`, { usd: review.usd });
   const names = pickNames(alerts, review);

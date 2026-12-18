@@ -10,6 +10,9 @@
 
 import { readFileSync } from 'node:fs';
 
+// AUTO.riskPct in autotrade.js (not imported: autotrade -> scanreview -> scanplus); a test keeps them equal
+export const AUTO_RISK_PCT = 0.5;
+
 export const STOP_ATR = 2;            // the plan's stop: 2 ATR from the entry (server/engine/plan.js: ATR is taken as R / 2)
 export const TARGET_R = 2.2;          // the plan's target, in R (server/engine/manage.js RULES.target)
 export const CHASE_ATR = 1;           // after the open, a move of more than 1 ATR in the idea's direction is a late entry
@@ -104,7 +107,8 @@ export const alertsFrom = out => (out.candidates || []).filter(k => (k.setups ||
 const SHIPPED = (() => { try { const m = JSON.parse(readFileSync(new URL('../broker/colmex-symbols.json', import.meta.url), 'utf8')); return { ...m.us, ...m.tase }; } catch { return {}; } })();
 /** What enrich() needs from the store: the mapped symbols, the terminal's last report, the risk setting and the commission. */
 export const accountArgs = store => ({ mapped: { ...SHIPPED, ...(store.setting('mt4.symbols') || {}) }, terminal: store.setting('mt4.terminal') || null,
-  riskPct: store.setting('mt4.riskPct') ?? 1, commission: store.setting('mt4.commission') || null });
+  // with automatic trading on, the fit is checked at its lower risk (AUTO.riskPct), the one its orders are sized at
+  riskPct: Math.min(store.setting('mt4.riskPct') ?? 1, store.setting('auto')?.on ? AUTO_RISK_PCT : Infinity), commission: store.setting('mt4.commission') || null });
 
 const BENCH = { US: 'SPY', TASE: 'TA35.TA' }, OPEN_SCAN_UNTIL_MIN = 45, KEEP_MS = 24 * 3600e3;
 const isTase = s => /\.TA$/.test(s);
@@ -114,13 +118,14 @@ const isTase = s => /\.TA$/.test(s);
  * apply the account, and keep the ideas worth a look (alertsFrom) for a day in the setting scan.alerts, which the room polls.
  * No AI and no paid source.
  */
-export async function openScan({ store, market, scan, universe, settings, ilsUsd = null, demoted = {}, now = Date.now() }) {
+export async function openScan({ store, market, scan, universe, settings, ilsUsd = null, demoted = {}, now = Date.now(), force = [] }) {
   const sources = market.scanSources, done = store.setting('scan.openDone') || {}, ran = [];
   for (const m of ['US', 'TASE']) {
     const px = await Promise.resolve(sources.prices(BENCH[m])).catch(() => null), s = px?.session;
     if (!s?.start || !(now >= s.start && now < s.end)) continue;
     const since = (now - s.start) / 60e3, day = new Date(s.start).toISOString().slice(0, 10);
-    if (since < OPEN_WAIT_MIN || since > OPEN_SCAN_UNTIL_MIN || done[m] === day) continue;
+    // force: the owner's one-off re-scan of a market while its session is open (owner-decisions.json, "rescan")
+    if (!force.includes(m) && (since < OPEN_WAIT_MIN || since > OPEN_SCAN_UNTIL_MIN || done[m] === day)) continue;
     const symbols = universe.symbols.filter(k => (m === 'TASE') === isTase(k));
     const out = await scan({ symbols, sources, universe, settings: settings ? { ...settings, ilsUsd } : undefined, demoted, now });
     enrich(out, { ...accountArgs(store), ilsUsd, now });

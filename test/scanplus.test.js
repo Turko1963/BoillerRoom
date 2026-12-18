@@ -80,6 +80,7 @@ test('the after-open scan runs once per market a day, from the exchange\'s own s
   assert.deepEqual(scanned, [['PFE', 'KO']], 'Tel Aviv was closed: only the US names');
   assert.equal(store.setting('scan.alerts').items[0].symbol, 'PFE');
   assert.deepEqual(await openScan({ store, market, scan, universe, now: NOW + 5 * 60e3 }), [], 'once a day');
+  assert.ok((await openScan({ store, market, scan, universe, now: NOW + 5 * 60e3, force: ['US', 'TASE'] })).length > 0, 'the owner\'s re-scan runs again while the session is open');
   store.close();
 });
 

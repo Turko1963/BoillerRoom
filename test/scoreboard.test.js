@@ -46,6 +46,18 @@ test('chart levels put the stop beyond support and the target at resistance', ()
   assert.ok(L.long.stop >= p * 0.85 - 1e-9, 'never more than the max stop');
 });
 
+test('chart levels: a high within 1 ATR is where the name is, not its target; the target is then 2.2 times the risk', () => {
+  const c = []; for (let i = 0; i < 100; i++) { const x = 100 + i * 0.1; c.push({ o: x, c: x, h: x + 1, l: x - 1 }); }
+  const p = c.at(-1).c - 0.5, L = chartLevels(c, p);
+  assert.ok(Math.abs((L.long.target - p) / (p - L.long.stop) - 2.2) < 1e-9);
+});
+
+test('a Tel Aviv share is not held to the US risk-off bar', () => {
+  const g = { available: true, label: 'risk-off', vix: 26, spxAbove200: true, foreign: true };
+  const a = adjustFor({ g, events: [], levels: null, mode: 'trader', kind: 'stock' });
+  assert.equal(a.buyAt, 0.12); assert.equal(a.sizeMult, 1); assert.match(a.notes[0], /Tel Aviv/);
+});
+
 test('decide: adjust changes size, thresholds and levels; poor reward to risk becomes a hold', () => {
   // find a demo round that buys, then replay its inputs through decide with adjustments
   let base;

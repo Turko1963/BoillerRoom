@@ -109,7 +109,7 @@ Keep that contract. If you change the shape of the round, update the frontend in
 
 - Scanner for the Colmex account: `server/engine/scanplus.js` (pure: `enrich()` adds per candidate the Colmex symbol, `fit` of
   the smallest order at the bridge's risk with a 2 ATR stop, `costs` from the terminal's spread plus `mt4.commission`, and
-  `openCheck` after the open; `alertsFrom()`; `openScan()` run by the clock 10 to 45 min after each exchange's own open,
+  `openCheck` after the open; `alertsFrom()`; `openScan()` run by the clock 10 to 45 min after each exchange's own open (`force` for the owner's one-off re-scan, `"rescan"` in owner-decisions.json),
   alerts in the setting `scan.alerts`, polled by the room). Universe `colmex` = `server/broker/colmex-symbols.json`.
   AI review: `server/engine/scanreview.js` (one Sonnet 5.5 call over the candidates, only on a click with the estimate shown,
   `REVIEW.perDay` cap; tables `scan_reviews`, `scan_review_picks`, `scan_review_outcomes` append-only, graded like signals).
