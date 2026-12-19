@@ -18,7 +18,7 @@ export const AUTO = {
   dayLossPct: { value: 2, why: 'No new order once equity is 2% under the day\'s first reading.' },
   maxNotionalPct: { value: 20, why: 'One order\'s value at most 20% of equity: small positions even when the stop is close.' },
   us: { value: { riskPct: 2, stopAtr: 1, maxMarginPct: 10, maxNotionalPct: 100 }, why: 'Wall Street (the owner\'s decision, 2026-12-18): Colmex\'s smallest US order is 10 shares, so 2% risk to a stop 1 ATR away, and the margin (not the value) at most 10% of equity.' },
-  aiMarkets: { value: ['TASE'], why: 'Where the AI desks (Claude + Gemini) and the chief decide instead of the Rules debate: Tel Aviv, where the measured edge is. Wall Street stays on rules.' },
+  aiMarkets: { value: ['TASE', 'US'], why: 'Where the AI desks (Claude + Gemini) and the chief decide instead of the Rules debate. Both markets (the owner, 2026-12-19): Wall Street is where orders open and risk is highest, so the chief\'s veto matters most there. Inside the AI budget; rules when it is spent.' },
   aiRoundEstUsd: { value: 0.3, why: 'What one AI debate is assumed to cost before it runs (the real cost is written after): about 26,000 tokens in and 4,600 out on the saved rounds.' },
   aiUsdPerDay: { value: 1, why: 'Paid AI calls (the scan reviews) at most $1 a day, at list prices, automatic and by click together.' }
 };

@@ -164,9 +164,9 @@ Keep that contract. If you change the shape of the round, update the frontend in
 
 - AI at the edge (the owner's decision, 2026-12-19): `server/engine/aibudget.js` (`AI_BUDGET` $60 a month and $4 a day, list
   prices in `PRICE`, table `ai_spend` append-only; `canSpend` before every paid call, `charge` after). In `autoRun`, markets in
-  `AUTO.aiMarkets` (Tel Aviv) debate with the AI desks (`both` when both keys are set) and then the chief
+  `AUTO.aiMarkets` (Tel Aviv and, from the owner's 2026-12-19 decision, Wall Street) debate with the AI desks (`both` when both keys are set) and then the chief
   (`server/engine/chief.js`, the strongest model: it can only say "pass"; funnel stage `chief`; its probability and the
-  on-paper `paperSize` go to `ai_notes`). Wall Street stays on Rules. The notebook (`server/engine/learn.js`): a lesson per
+  on-paper `paperSize` go to `ai_notes`). Rules when the budget is spent. The notebook (`server/engine/learn.js`): a lesson per
   closed BackStage trade (hourly) that the chief reads, and a weekly review on Saturday whose proposals are text only.
   `GET /api/mt4/learn`, `npm run mt4 -- learn`. `test/aiedge.test.js` (fake models).
 

@@ -66,7 +66,7 @@ test('autoRun: Tel Aviv runs the AI desks and the chief inside the budget; a pas
   assert.equal(b3.approved.length, 1);
 });
 
-test('autoRun: no budget left, or Wall Street, means the Rules debate and no chief', async () => {
+test('autoRun: no budget left means the Rules debate and no chief; Wall Street gets the AI desks and the chief too', async () => {
   const st = memStore({ auto: { on: true } }), b = bridge(st), brains = []; let called = 0;
   st.spend.push({ at: new Date(NOW).toISOString(), purpose: 'x', usd: AI_BUDGET.dayUsd.value });
   await autoRun({ market: 'TASE', out, alerts }, { store: st, mt4: b, ask: review, runRound: aiRound(brains), aiBrain: () => 'both', chief: async () => { called++; return chiefOf('pass')(); }, now: NOW, log: () => {} });
@@ -75,7 +75,7 @@ test('autoRun: no budget left, or Wall Street, means the Rules debate and no chi
   await autoRun({ market: 'US', out: { candidates: [{ symbol: 'AAA', price: 100, market: 'US' }], universe: { id: 'colmex' } }, alerts: [{ symbol: 'AAA', colmex: 'AAA#', side: 'long' }] },
     { store: s2, mt4: bridge(s2), ask: async () => ({ data: { summary: 's', picks: [{ symbol: 'AAA', verdict: 'debate', why: 'w', trap: '' }] }, model: 'claude-sonnet-5-5', usage: { input: 1, output: 1 } }),
       runRound: aiRound(brains2), aiBrain: () => 'both', chief: async () => { called++; return chiefOf('go')(); }, now: NOW, log: () => {} });
-  assert.deepEqual(brains2, ['rules']); assert.equal(called, 0); assert.equal(s2.spend.length, 0);
+  assert.deepEqual(brains2, ['both']); assert.equal(called, 1); assert.deepEqual(s2.spend.map(r => r.purpose), ['debate', 'chief']);
 });
 
 test('notebook: one lesson per closed BackStage trade, once; the weekly review once a week', async () => {
