@@ -440,3 +440,14 @@ test('EA 1.10 fetch: only Maya addresses, signed in hello, the answer kept once'
     assert.equal((await env.call('POST', '/mt4/ea/fetched', { id: f.id, status: 200, body: 'again' }, TOKEN)).status, 409);
   } finally { await env.close(); }
 });
+
+test('brokerLots: Colmex\'s real minimum and step replace the terminal\'s for Tel Aviv shares; sizing follows', async () => {
+  const { brokerLots } = await import('../server/broker/mt4.js');
+  const S = brokerLots({ 'LEUMI#': spec({ minLot: 1, lotStep: 1 }), 'UPS#': spec({ minLot: 10, lotStep: 1 }), 'X#': null });
+  assert.equal(S['LEUMI#'].minLot, 48); assert.equal(S['LEUMI#'].lotStep, 2); assert.equal(S['UPS#'].minLot, 10); assert.equal(S['X#'], null);
+  assert.equal(brokerLots({ 'A#': spec({ minLot: 1, lotStep: 1, contractSize: 2 }) }, { 'A#': { min: 48, step: 2 } })['A#'].minLot, 24);
+  const env = await setup();
+  try { await env.hello({ specs: { 'XOM.US': spec({ minLot: 1, lotStep: 1 }), 'LEUMI#': spec({ minLot: 1, lotStep: 1 }) } });
+    assert.equal(env.mt4.terminal().specs['LEUMI#'].minLot, 48); assert.equal(env.mt4.terminal().specs['XOM.US'].minLot, 1);
+  } finally { env.close(); }
+});

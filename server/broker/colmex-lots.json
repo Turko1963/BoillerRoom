@@ -1,0 +1,223 @@
+{
+ "source": "Colmex, by phone and a table the owner sent, 2026-12-20: the real minimum order and step per Tel Aviv share, in shares (1 lot = 1 share). The terminal's own minLot/lotStep for these symbols is not in sync with what the broker accepts (error 131).",
+ "note": "Applied to the EA's specs as they arrive (brokerLots in mt4.js): the larger minimum and the coarser step win. Not in the table, so still on the terminal's numbers: DELTA#, ISRAEL.CAN#, SUMMIT#, TADIRAN#.",
+ "lots": {
+  "AIRPORT.C#": {
+   "min": 24,
+   "step": 2
+  },
+  "ALONI.HEZ#": {
+   "min": 58,
+   "step": 2
+  },
+  "AMOT#": {
+   "min": 88,
+   "step": 2
+  },
+  "ASHTROM.G#": {
+   "min": 28,
+   "step": 2
+  },
+  "AZRIELI.G#": {
+   "min": 6,
+   "step": 2
+  },
+  "BEZEQ#": {
+   "min": 330,
+   "step": 2
+  },
+  "BIG#": {
+   "min": 4,
+   "step": 2
+  },
+  "CAMTEK#": {
+   "min": 6,
+   "step": 2
+  },
+  "CLAL.INSUR#": {
+   "min": 6,
+   "step": 2
+  },
+  "DELEKG#": {
+   "min": 4,
+   "step": 2
+  },
+  "DIMRI#": {
+   "min": 6,
+   "step": 2
+  },
+  "DISCOUNT.B#": {
+   "min": 78,
+   "step": 2
+  },
+  "ELAL#": {
+   "min": 114,
+   "step": 2
+  },
+  "ELBIT#": {
+   "min": 4,
+   "step": 2
+  },
+  "ELECTRA#": {
+   "min": 4,
+   "step": 2
+  },
+  "ENERGIX#": {
+   "min": 112,
+   "step": 2
+  },
+  "ENLIGHT#": {
+   "min": 24,
+   "step": 2
+  },
+  "ENOG#": {
+   "min": 30,
+   "step": 2
+  },
+  "FATAL#": {
+   "min": 4,
+   "step": 2
+  },
+  "FIBI.HOLD#": {
+   "min": 10,
+   "step": 2
+  },
+  "FIBI#": {
+   "min": 10,
+   "step": 2
+  },
+  "FORMULA#": {
+   "min": 6,
+   "step": 2
+  },
+  "GVYM#": {
+   "min": 82,
+   "step": 2
+  },
+  "HAREL#": {
+   "min": 42,
+   "step": 2
+  },
+  "ILCO#": {
+   "min": 4,
+   "step": 2
+  },
+  "ISRA.CHEM#": {
+   "min": 78,
+   "step": 2
+  },
+  "ISRO#": {
+   "min": 22,
+   "step": 2
+  },
+  "KENON#": {
+   "min": 18,
+   "step": 2
+  },
+  "LEUMI#": {
+   "min": 48,
+   "step": 2
+  },
+  "MATRIX#": {
+   "min": 18,
+   "step": 2,
+   "stepNote": "not confirmed by Colmex; 2 assumed"
+  },
+  "MEITAV#": {
+   "min": 36,
+   "step": 2
+  },
+  "MELISRON#": {
+   "min": 6,
+   "step": 2
+  },
+  "MENORA#": {
+   "min": 16,
+   "step": 2
+  },
+  "MIGDAL.INS#": {
+   "min": 294,
+   "step": 2
+  },
+  "MIZRAHI#": {
+   "min": 12,
+   "step": 2
+  },
+  "NEWMED#": {
+   "min": 160,
+   "step": 2
+  },
+  "NICE#": {
+   "min": 4,
+   "step": 2
+  },
+  "NOVA#": {
+   "min": 4,
+   "step": 2
+  },
+  "NVPT#": {
+   "min": 28,
+   "step": 2
+  },
+  "NXSN#": {
+   "min": 34,
+   "step": 2
+  },
+  "OPC.ENERGY#": {
+   "min": 58,
+   "step": 2
+  },
+  "ORMAT#": {
+   "min": 6,
+   "step": 2
+  },
+  "PARTNER#": {
+   "min": 94,
+   "step": 2
+  },
+  "PAZ.OIL#": {
+   "min": 4,
+   "step": 2
+  },
+  "PHOENIX#": {
+   "min": 40,
+   "step": 2
+  },
+  "POALIM#": {
+   "min": 42,
+   "step": 2
+  },
+  "REIT.1#": {
+   "min": 88,
+   "step": 2
+  },
+  "SHUFERSAL#": {
+   "min": 60,
+   "step": 2
+  },
+  "SKBN#": {
+   "min": 166,
+   "step": 2
+  },
+  "SPEN#": {
+   "min": 72,
+   "step": 2
+  },
+  "STRAUSS#": {
+   "min": 22,
+   "step": 2
+  },
+  "TASE#": {
+   "min": 660,
+   "step": 2
+  },
+  "TEVA#": {
+   "min": 30,
+   "step": 2
+  },
+  "TOWER#": {
+   "min": 12,
+   "step": 2
+  }
+ }
+}

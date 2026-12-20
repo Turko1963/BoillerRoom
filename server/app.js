@@ -32,6 +32,7 @@ import * as geminiAi from './ai/gemini.js';
 import { autoRun, autoStatus, trialReport, AUTO } from './engine/autotrade.js';
 import { funnelStats } from './engine/funnel.js';
 import { chiefReview } from './engine/chief.js';
+import { brokerLots } from './broker/mt4.js';
 import { lessonsFor, writeLessons, weeklyReview } from './engine/learn.js';
 import { budget as aiBudget } from './engine/aibudget.js';
 
@@ -144,7 +145,7 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
       const search = b.search && typeof b.search === 'object' ? Object.fromEntries(Object.entries(b.search).slice(0, 20).map(([k, v]) => [String(k).slice(0, 12), (Array.isArray(v) ? v : []).filter(str).slice(0, 20)])) : {};
       res.json(mt4.hello({ instance: b.instance, login: String(b.login), server: b.server, company: str(b.company) ? b.company : null, name: null, currency: str(b.currency) ? b.currency : null,
         equity: num(b.equity), balance: num(b.balance), freeMargin: num(b.freeMargin), leverage: num(b.leverage), tradeAllowed: bool(b.tradeAllowed), expertEnabled: bool(b.expertEnabled),
-        terminalTradeAllowed: bool(b.terminalTradeAllowed), connected: bool(b.connected), liveInput: bool(b.liveInput), eaVersion: str(b.eaVersion) ? b.eaVersion : null, specs: S, search,
+        terminalTradeAllowed: bool(b.terminalTradeAllowed), connected: bool(b.connected), liveInput: bool(b.liveInput), eaVersion: str(b.eaVersion) ? b.eaVersion : null, specs: brokerLots(S), search,
         // EA 1.05+: every open order in the account (ours or not), for the limit of 10 open at once
         openOrders: Number.isInteger(b.openOrders) && b.openOrders >= 0 ? b.openOrders : null,
         positions: (Array.isArray(b.positions) ? b.positions : []).slice(0, 50).filter(x => x && str(x.symbol)).map(x => ({ symbol: x.symbol, type: str(x.type) ? x.type : null, lots: num(x.lots), magic: num(x.magic),

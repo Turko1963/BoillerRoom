@@ -12,6 +12,7 @@
 //             handed out once, so it cannot be sent twice (a restart, a second EA). A lost answer -> reconcile against MT4
 //             orders and history; still uncertain -> 'needs review', never a retry.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
 export const MT4 = {
   ticketTtlSec: { value: 120, why: 'An approval is good for two minutes: prices move, and an old approval is not an approval of today\'s order.' },
@@ -37,6 +38,11 @@ export const manageCanonical = a => ['m1', a.id, a.ticket, a.kind, a.sl, a.lots,
 // but not the owner's connection). Only these addresses, in the server and again in the EA.
 export const FETCH_PREFIXES = ['https://mayaapi.tase.co.il/', 'https://maya.tase.co.il/'];
 export const fetchCanonical = f => ['f1', f.id, f.url, f.expires].join('|');
+// The broker's real minimum order and step where the terminal's are wrong (colmex-lots.json, in shares): the larger
+// minimum and the coarser step win, so sizing, the scan's fit and the position manager all work on what Colmex accepts.
+const LOTS = JSON.parse(readFileSync(new URL('./colmex-lots.json', import.meta.url), 'utf8')).lots;
+export const brokerLots = (specs, table = LOTS) => Object.fromEntries(Object.entries(specs || {}).map(([sym, s]) => { const o = table[sym], u = s?.contractSize > 0 ? s.contractSize : 1;
+  return [sym, o && s ? { ...s, minLot: Math.max(s.minLot || 0, o.min / u), lotStep: Math.max(s.lotStep || 0, o.step / u), brokerMin: true } : s]; }));
 export const signManage = (key, a) => createHmac('sha256', key).update(manageCanonical(a)).digest('hex');
 const sha = s => createHash('sha256').update(s).digest('hex');
 const dec = step => { const s = String(step); return s.includes('e-') ? +s.split('e-')[1] : (s.split('.')[1] || '').length; };
