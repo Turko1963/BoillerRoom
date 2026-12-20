@@ -352,13 +352,17 @@ test('Tel Aviv: shekel levels sent in agorot, risk by the larger of tick value a
   const none = go({});
   assert.equal(none.ok, false);
   assert.match(none.blocked.join(' '), /exchange rate/);
-  // rate 0.27 $ per ₪: 2 shekels to the stop = $0.54 a share by the rate, $2.00 by the tick value (200 agorot x 0.01): $2.00 sizes it
+  // rate 0.27 $ per ₪: 2 shekels to the stop = $0.54 a share by the rate. Colmex's tick value (0.01 per agora) gives 2.00, which is
+  // the same loss in shekels (2.00 x 0.27 = 0.54): the tick value is in the share's own currency, so the rate figure sizes it
   const p = go({ fx: { rate: 0.27, source: 'test' } });
   assert.equal(p.ok, true, p.blocked.join(' '));
   assert.equal(p.order.sl, '7200');
   assert.equal(p.order.tp, '7800');
-  assert.equal(p.riskBasis.used, 'tick value');
-  assert.equal(p.order.lots, '7'); // $15 / $2.00
+  assert.equal(p.riskBasis.used, 'exchange rate'); assert.equal(p.riskBasis.tickInOwnCurrency, true);
+  assert.equal(p.order.lots, '27'); // $15 / $0.54
+  // a tick value that is neither the dollar loss nor the shekel loss, and larger: it sizes the order (the cautious one)
+  const odd = go({ fx: { rate: 0.27 }, terminal: { ...term, specs: { 'LEUMI#': { ...term.specs['LEUMI#'], tickValue: 0.005 } } } });
+  assert.equal(odd.riskBasis.used, 'tick value'); assert.equal(odd.order.lots, '15'); // $15 / $1.00
   assert.match(p.priceNote, /agorot/);
   // a tick value that understates the loss: the rate sizes it
   const q = go({ fx: { rate: 0.27 }, terminal: { ...term, specs: { 'LEUMI#': { ...term.specs['LEUMI#'], tickValue: 0.0001 } } } });

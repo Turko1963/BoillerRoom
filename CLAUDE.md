@@ -106,7 +106,9 @@ Keep that contract. If you change the shape of the round, update the frontend in
   one claim/submission/result per ticket), the EA in `mt4/BackStageBridge.mq4`, `npm run mt4`. Colmex symbol names (`Google#`, `LEUMI#`) in
   `server/broker/colmex-symbols.json`, applied with `npm run mt4 -- map-colmex`.
   Colmex's real minimum order and step per Tel Aviv share (the terminal's are wrong: error 131) in `server/broker/colmex-lots.json`,
-  applied to the EA's specs on arrival (`brokerLots`). Off unless `MT4_BRIDGE=on`
+  applied to the EA's specs on arrival (`brokerLots`). Colmex reports a Tel Aviv share's tick value in shekels: `previewOrder` detects it
+  (`tickInOwn`: tick figure x rate = exchange-rate figure) and sizes by the exchange rate; otherwise the larger figure still wins. The EA's own
+  cap (`Caps()`) still reads it as dollars, so its 3% is about 0.9% on Tel Aviv. Off unless `MT4_BRIDGE=on`
   with `MT4_EA_TOKEN` and `MT4_TICKET_KEY`; live execution only via the server's terminal (`npm run mt4 -- live on`). Never
   send an order, turn live on, or deploy this without the owner. `test/mt4.test.js` (mock terminal and EA).
 
@@ -119,7 +121,7 @@ Keep that contract. If you change the shape of the round, update the frontend in
   `createApp({ reviewAsk })` takes a fake model in tests. `test/scanplus.test.js`.
 
 - Auto-trader (the owner's decision, 2026-12-15): `server/engine/autotrade.js` (`AUTO` limits in code: 0.5% risk, at most 10 open
-  orders in MT4 (EA 1.05 reports `openOrders`), 3 new a day per market, 2% daily loss stop, an order at most 20% of equity; Wall Street `AUTO.us`: 2% risk to a 1 ATR stop, margin at most 10% (Colmex US minimum is 10 shares; `riskCap` lets the bridge go above the owner's setting only for this), paid AI $1 a day shared
+  orders in MT4 (EA 1.05 reports `openOrders`), 3 new a day per market, 2% daily loss stop, an order at most 20% of equity where there is no margin (`AUTO.leveraged`: both markets are 1:20 at Colmex, so there the order's margin is capped at 10% of equity and its value at 100%); Wall Street `AUTO.us`: 2% risk to a 1 ATR stop, margin at most 10% (Colmex US minimum is 10 shares; `riskCap` lets the bridge go above the owner's setting only for this), paid AI $1 a day shared
   with the room's reviews). After each open scan the clock calls `app.locals.autoRun`: Sonnet review (verdict `debate`), Rules debate
   (`runRound` in app.js), the bridge's preview and approve with `who: 'auto'` and the lower `riskPct` (never higher than the owner's).
   Off unless `npm run mt4 -- auto on "<decision>"` or the room's switch (`POST /api/mt4/auto`: on by an admin who types the account number, off by any trader). `GET /api/mt4/auto`. Watchdog: `server/engine/watchdog.js` (pure) and

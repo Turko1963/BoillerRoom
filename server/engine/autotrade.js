@@ -16,7 +16,8 @@ export const AUTO = {
   maxOpen: { value: 10, why: 'At most 10 orders and positions open in MT4 at once (every one in the account, ours or not).' },
   maxNewPerDay: { value: 3, why: 'At most 3 new automatic orders a day in each market (Tel Aviv and Wall Street apart).' },
   dayLossPct: { value: 2, why: 'No new order once equity is 2% under the day\'s first reading.' },
-  maxNotionalPct: { value: 20, why: 'One order\'s value at most 20% of equity: small positions even when the stop is close.' },
+  maxNotionalPct: { value: 20, why: 'One order\'s value at most 20% of equity, in a market traded without margin.' },
+  leveraged: { value: ['US', 'TASE'], why: 'Colmex gives about 1:20 on shares in both markets (the terminal reports 5% margin; confirmed by the broker, 2026-12-20), so the order\'s margin is what is capped (us.maxMarginPct of equity) and its value may reach us.maxNotionalPct. The risk to the stop is a separate limit and does not change.' },
   us: { value: { riskPct: 2, stopAtr: 1, maxMarginPct: 10, maxNotionalPct: 100 }, why: 'Wall Street (the owner\'s decision, 2026-12-18): Colmex\'s smallest US order is 10 shares, so 2% risk to a stop 1 ATR away, and the margin (not the value) at most 10% of equity.' },
   aiMarkets: { value: ['TASE', 'US'], why: 'Where the AI desks (Claude + Gemini) and the chief decide instead of the Rules debate. Both markets (the owner, 2026-12-19): Wall Street is where orders open and risk is highest, so the chief\'s veto matters most there. Inside the AI budget; rules when it is spent.' },
   aiRoundEstUsd: { value: 0.3, why: 'What one AI debate is assumed to cost before it runs (the real cost is written after): about 26,000 tokens in and 4,600 out on the saved rounds.' },
@@ -148,12 +149,13 @@ export async function autoRun({ market, out, alerts }, { store, mt4, ask, runRou
     if (!p.ok) { F('order', a.symbol, false, 'preview: ' + (p.blocked || []).join(' ')); note(a.symbol, 'skipped: ' + (p.blocked || []).join(' '), { roundId: round.id }); continue; }
     const value = notionalOf(p), eq = p.account?.equity;
     // Wall Street: the margin must be known (a broker reporting 0 would let any size through) and the value capped too
-    if (us && (!(p.margin > 0) || !(value > 0 && eq > 0) || value / eq * 100 > U.maxNotionalPct)) {
+    const lev = V('leveraged').includes(market);
+    if (lev && (!(p.margin > 0) || !(value > 0 && eq > 0) || value / eq * 100 > U.maxNotionalPct)) {
       F('order', a.symbol, false, !(p.margin > 0) ? 'margin unknown' : `value ${value} over ${U.maxNotionalPct}%`);
       note(a.symbol, !(p.margin > 0) ? 'skipped: the broker reports no margin for this order, so its size cannot be checked' : `skipped: the order's value ${value} is over ${U.maxNotionalPct}% of equity`, { roundId: round.id }); continue; }
-    if (us ? !(eq > 0 && p.margin >= 0 && p.margin / eq * 100 <= U.maxMarginPct) : (!(value > 0 && eq > 0) || value / eq * 100 > V('maxNotionalPct'))) {
-      F('order', a.symbol, false, us ? `margin ${p.margin} over ${U.maxMarginPct}%` : `value ${value} over ${V('maxNotionalPct')}%`);
-      note(a.symbol, us ? `skipped: the order's margin ${p.margin ?? '?'} is over ${U.maxMarginPct}% of equity` : `skipped: the order's value ${value ?? '?'} ${p.account?.currency || ''} is over ${V('maxNotionalPct')}% of equity`, { roundId: round.id }); continue; }
+    if (lev ? !(eq > 0 && p.margin >= 0 && p.margin / eq * 100 <= U.maxMarginPct) : (!(value > 0 && eq > 0) || value / eq * 100 > V('maxNotionalPct'))) {
+      F('order', a.symbol, false, lev ? `margin ${p.margin} over ${U.maxMarginPct}%` : `value ${value} over ${V('maxNotionalPct')}%`);
+      note(a.symbol, lev ? `skipped: the order's margin ${p.margin ?? '?'} is over ${U.maxMarginPct}% of equity` : `skipped: the order's value ${value ?? '?'} ${p.account?.currency || ''} is over ${V('maxNotionalPct')}% of equity`, { roundId: round.id }); continue; }
     // the debate took time: the day's record again, right before the approval (another run may have traded meanwhile)
     day = store.setting('auto.day') || day;
     if (day.trades.some(t => t.symbol === a.symbol) || day.trades.filter(t => !t.market || t.market === market).length >= V('maxNewPerDay')) { note(a.symbol, 'skipped: traded meanwhile, or the day\'s limit was reached'); continue; }

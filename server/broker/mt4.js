@@ -102,7 +102,11 @@ export function previewOrder({ round, terminal, symbolMap = {}, allowlist = [], 
   const ccy = round.currency || (tase ? 'ILS' : null), foreign = !!(ccy && terminal.currency && ccy !== terminal.currency);
   const byTick = Math.abs(px - sl) / s.tickSize * s.tickValue, byFx = foreign && fx?.rate > 0 ? Math.abs(px - sl) / scale * s.contractSize * fx.rate : null;
   if (foreign && byFx == null) b(`No ${ccy} to ${terminal.currency} exchange rate right now: the risk of a ${ccy} share cannot be checked. Try again in a minute.`);
-  const riskBudget = terminal.equity * riskPct / 100, lossPerLot = Math.max(byTick, byFx || 0);
+  const riskBudget = terminal.equity * riskPct / 100, 
+    // Colmex reports the tick value of a Tel Aviv share in shekels, not in the account's dollars (seen 2026-12-20: 0.01 per agora).
+    // When the tick figure equals the exchange-rate figure before conversion (within 3%), it is in the share's own currency and
+    // the exchange-rate figure is the loss; in any other case the larger of the two still sizes the order.
+    tickInOwn = byFx > 0 && Math.abs(byTick * fx.rate / byFx - 1) <= 0.03, lossPerLot = tickInOwn ? byFx : Math.max(byTick, byFx || 0);
   const exactLots = riskBudget / lossPerLot, lots = Math.floor(exactLots / s.lotStep + 1e-9) * s.lotStep, ld = dec(s.lotStep);
   if (lots < s.minLot) b(`The smallest order (${s.minLot} lot) risks ${(s.minLot * lossPerLot).toFixed(2)} ${terminal.currency}, over the ${riskBudget.toFixed(2)} ${terminal.currency} budget (${riskPct}% of equity). Not sent.`);
   if (lots > s.maxLot) b(`The size ${fmt(lots, ld)} lots is over the broker's maximum of ${s.maxLot}. Not sent (the size is never cut silently).`);
@@ -124,7 +128,7 @@ export function previewOrder({ round, terminal, symbolMap = {}, allowlist = [], 
     risk: { budget: +riskBudget.toFixed(2), atStop: +(lots * lossPerLot).toFixed(2), currency: terminal.currency, pct: +(lots * lossPerLot / terminal.equity * 100).toFixed(3), note: 'To the stop; a gap or slippage can lose more.' },
     margin: +margin.toFixed(2), planLevels: { entry: plan.entry, stop: plan.stop, target: plan.target }, expiry: `${T('ticketTtlSec')} s after approval`,
     priceNote: scale === 100 ? `Colmex quotes this share in agorot: the plan's ₪${plan.entry} entry, ₪${plan.stop} stop and ₪${plan.target} target are sent as ${fmt(plan.entry * 100, d)}, ${fmt(sl, d)} and ${fmt(tp, d)}.` : null,
-    riskBasis: foreign ? { byTick: +byTick.toFixed(4), byFx: byFx == null ? null : +byFx.toFixed(4), fx: fx?.rate ?? null, fxSource: fx?.source || null, used: byFx != null && byFx > byTick ? 'exchange rate' : 'tick value',
+    riskBasis: foreign ? { byTick: +byTick.toFixed(4), byFx: byFx == null ? null : +byFx.toFixed(4), fx: fx?.rate ?? null, fxSource: fx?.source || null, used: tickInOwn || (byFx != null && byFx > byTick) ? 'exchange rate' : 'tick value', tickInOwnCurrency: tickInOwn,
       note: `Loss per lot to the stop: ${byTick.toFixed(2)} ${terminal.currency} by MT4's tick value, ${byFx == null ? 'n/a' : byFx.toFixed(2) + ' ' + terminal.currency} by the ${ccy} rate${fx?.rate ? ` (${fx.rate.toFixed(4)})` : ''}. The larger one sizes the order.` } : null,
     live, kill
   };

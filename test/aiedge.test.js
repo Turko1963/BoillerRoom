@@ -40,7 +40,7 @@ const memStore = (init = {}) => { const S = { ...init }, reviews = [], spend = [
 const term = { equity: 1500, currency: 'USD', openOrders: 2, positions: [], seenAt: new Date(NOW).toISOString() };
 const bridge = () => { const approved = [];
   return { approved, settings: () => ({ live: true, kill: false }), terminal: () => term,
-    preview: (round, { riskPct }) => ({ ok: true, id: 'p' + round.id, hash: 'h', account: { equity: 1500, currency: 'USD' }, planLevels: { entry: 100, stop: 96 }, risk: { atStop: +(1500 * riskPct / 100).toFixed(2), currency: 'USD' }, riskPct }),
+    preview: (round, { riskPct }) => ({ ok: true, id: 'p' + round.id, hash: 'h', account: { equity: 1500, currency: 'USD' }, planLevels: { entry: 100, stop: 96 }, risk: { atStop: +(1500 * riskPct / 100).toFixed(2), currency: 'USD' }, riskPct, margin: 20 }),
     approve: (round, o) => { approved.push({ round: round.id, ...o }); return { ticketId: 't' + round.id, order: { side: 'BUY', lots: '2', symbol: round.tk + '#', sl: '96', tp: '108' } }; } }; };
 const out = { candidates: [{ symbol: 'AAA.TA', price: 100, market: 'TASE' }], universe: { id: 'colmex' } };
 const alerts = [{ symbol: 'AAA.TA', colmex: 'AAA#', side: 'long' }];

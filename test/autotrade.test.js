@@ -34,9 +34,9 @@ test('notional: risk over the stop distance; names need the AI review\'s "debate
 });
 
 // a bridge that previews at the given risk and records approvals
-const fakeBridge = (store, { term: t = term(), stopPct = 4, block = null } = {}) => { const approved = [];
+const fakeBridge = (store, { term: t = term(), stopPct = 4, block = null, noMargin = false, margin = 20 } = {}) => { const approved = [];
   return { approved, settings: () => ({ live: true, kill: false }), terminal: () => t,
-    preview: (round, { riskPct }) => block ? { ok: false, blocked: [block] } : { ok: true, id: 'p' + round.id, hash: 'h', account: { equity: t.equity, currency: 'USD' }, planLevels: { entry: 100, stop: 100 - stopPct }, risk: { atStop: +(t.equity * riskPct / 100).toFixed(2), currency: 'USD' }, riskPct },
+    preview: (round, { riskPct }) => block ? { ok: false, blocked: [block] } : { ok: true, id: 'p' + round.id, hash: 'h', account: { equity: t.equity, currency: 'USD' }, planLevels: { entry: 100, stop: 100 - stopPct }, risk: { atStop: +(t.equity * riskPct / 100).toFixed(2), currency: 'USD' }, riskPct, ...(noMargin ? {} : { margin }) },
     approve: (round, o) => { approved.push({ round: round.id, ...o }); return { ticketId: 't' + round.id, order: { side: 'BUY', lots: '2', symbol: round.tk + '#', sl: '96', tp: '108' } }; } }; };
 const out = { candidates: [{ symbol: 'AAA.TA', price: 100, market: 'TASE' }, { symbol: 'BBB.TA', price: 50, market: 'TASE' }], universe: { id: 'colmex' } };
 const alerts = [{ symbol: 'AAA.TA', colmex: 'AAA#', side: 'long' }, { symbol: 'BBB.TA', colmex: 'BBB#', side: 'long' }];
@@ -64,7 +64,7 @@ test('found before the 3-month run: no order into an earnings report, on Wall St
   const d1 = await autoRun({ market: 'TASE', out, alerts }, { store: s1, mt4: b1, ask, runRound: earn, now: NOW, log: () => {} });
   assert.equal(b1.approved.length, 0); assert.ok(d1.some(e => /earnings report in 1 day/.test(e.what)));
   // Wall Street: the fake bridge reports no margin at all
-  const s2 = memStore({ auto: { on: true } }), b2 = fakeBridge(s2);
+  const s2 = memStore({ auto: { on: true } }), b2 = fakeBridge(s2, { noMargin: true });
   const d2 = await autoRun({ market: 'US', out, alerts }, { store: s2, mt4: b2, ask, runRound, now: NOW, log: () => {} });
   assert.equal(b2.approved.length, 0); assert.ok(d2.some(e => /no margin/.test(e.what)));
   // the brake: equity 25% under its peak -> nothing, before any paid review
@@ -86,10 +86,10 @@ test('autoRun: no order over the AI budget, without Claude, on a debate that dis
   const s3 = memStore({ auto: { on: true } }), b3 = fakeBridge(s3);
   await autoRun({ market: 'TASE', out, alerts }, { store: s3, mt4: b3, ask, runRound: async () => ({ id: 'x', tradePlan: { side: 'sell' }, direction: 'Short' }), now: NOW, log: () => {} });
   assert.equal(b3.approved.length, 0);
-  // a 1% stop at 0.5% risk is a 50% of equity order: over the 20% cap
-  const s4 = memStore({ auto: { on: true } }), b4 = fakeBridge(s4, { stopPct: 1 });
+  // Tel Aviv is traded on margin like Wall Street: an order whose margin is over 10% of equity is skipped
+  const s4 = memStore({ auto: { on: true } }), b4 = fakeBridge(s4, { margin: 200 });
   await autoRun({ market: 'TASE', out, alerts }, { store: s4, mt4: b4, ask, runRound, now: NOW, log: () => {} });
-  assert.equal(b4.approved.length, 0); assert.match(s4.S['auto.log'].at(-1).what, /over 20% of equity/);
+  assert.equal(b4.approved.length, 0); assert.match(s4.S['auto.log'].at(-1).what, /margin 200 is over 10% of equity/);
   // 10 open already: stops before the AI call
   const s5 = memStore({ auto: { on: true } }), b5 = fakeBridge(s5, { term: term({ openOrders: 10 }) });
   await autoRun({ market: 'TASE', out, alerts }, { store: s5, mt4: b5, ask, runRound, now: NOW, log: () => {} });
