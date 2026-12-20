@@ -48,7 +48,8 @@ Keep that contract. If you change the shape of the round, update the frontend in
 - Crowd panel: `server/engine/crowdview.js` (`crowdRead`, `versus`, `crowdFor` with injected sources; `createApp({ crowdSources })`
   in tests), Reddit buzz from ApeWisdom in `server/data/crowd.js`. Unavailable sources are listed, never guessed. `test/crowd.test.js`.
 
-- AI accuracy (see README "Accuracy"): per-brain grading (`brainRecords`), filings text for AI brains (`gather(..., { deep })`),
+- AI accuracy (see README "Accuracy"): per-brain grading (`brainRecords`), filings text for AI brains (`gather(..., { deep })`; foreign filers too:
+  20-F risk factors via `riskSection20F`, the results 6-K via `looksLikeResults`, which also covers dual-listed Tel Aviv names),
   a fact-check call in `think()` (the fake model in tests answers the `checks` schema), `deskMemory`, `baseRate`, `splitBrains`.
   `round.baseRate` is new in the round object; the room shows it on the wire.
 

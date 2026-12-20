@@ -314,3 +314,13 @@ test('earnings release text loses the filing header; a base rate on few similar 
   assert.equal(b.weak, b.matches < 30);
   if (b.weak) assert.match(b.text, /weak guide/); else assert.doesNotMatch(b.text, /weak guide/);
 });
+
+test('foreign filers: the 20-F risk section, and which 6-K is a results release', async () => {
+  const { riskSection20F, looksLikeResults } = await import('../server/data/sec.js');
+  const t = 'Item 3. Key Information\nSee "Item 3. D. Risk Factors" below.\nD. Risk Factors\nOur generic medicines face price erosion in the United States market every year.\nItem 4. Information on the Company\nA. History';
+  assert.match(riskSection20F(t), /^\s*Our generic medicines/); assert.doesNotMatch(riskSection20F(t), /History/);
+  assert.equal(riskSection20F('Item 1A. Risk Factors\nx\nItem 1B. Unresolved'), '');
+  assert.ok(looksLikeResults('Teva Reports Third Quarter 2026 Financial Results\nRevenues of $4.3 billion, GAAP diluted EPS of $0.38'));
+  assert.ok(!looksLikeResults('Notice of Annual General Meeting of Shareholders to be held on June 4'));
+  assert.ok(!looksLikeResults('Third quarter dividend record date announced'));
+});

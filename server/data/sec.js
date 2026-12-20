@@ -183,6 +183,17 @@ export function riskSection(text) {
   }
   return best;
 }
+/** The same in a foreign filer's annual report (20-F): "Item 3. Key Information ... D. Risk Factors" up to "Item 4. Information on the Company". */
+export function riskSection20F(text) {
+  let best = '';
+  // the heading is a line of its own: "D. Risk Factors", "Item 3.D. Risk Factors" or just "Risk Factors"; the longest stretch wins (the contents page gives a short one)
+  for (const m of text.matchAll(/(?:^|\n)\s*(?:item\s*3\s*\.?\s*)?(?:3\s*\.?\s*)?(?:d\s*\.?\s*)?[—:-]?\s*risk\s+factors[ .]*(?=\n)/gi)) {
+    const rest = text.slice(m.index + m[0].length), end = rest.search(/\n\s*item\s*4\s*\.?\s*[—:-]?\s*(?=\n|information\s+on\s+the\s+company)/i);
+    const sec = end > 0 ? rest.slice(0, end) : '';
+    if (sec.length > best.length) best = sec;
+  }
+  return best;
+}
 const sentences = t => t.replace(/\s+/g, ' ').split(/(?<=[.!?])\s+(?=[A-Z])/).map(s => s.trim()).filter(s => s.length >= 60 && s.length <= 600);
 const key = s => s.toLowerCase().replace(/[^a-z ]+/g, '').replace(/\s+/g, ' ').trim();
 const words = s => new Set(key(s).split(' ').filter(w => w.length > 3));
@@ -198,27 +209,41 @@ export function riskDiff(now, before) {
   return { added: added.slice(0, 12), addedCount: added.length, removedCount: was.filter(w => fresh(w, isW)).length, sentences: is.length };
 }
 
-/** What is new in the risk factors of the latest 10-K against the one before. null when there are not two 10-Ks. */
+/** What is new in the risk factors of the latest annual report (10-K, or a foreign filer's 20-F) against the one before. null when there are not two. */
 export async function riskChanges(cik, list) {
-  const ks = (list || []).filter(f => f.form === '10-K' && f.accession && f.doc).slice(0, 2);
+  const of = form => (list || []).filter(f => f.form === form && f.accession && f.doc).slice(0, 2);
+  let ks = of('10-K'), cut = riskSection;
+  if (ks.length < 2) { ks = of('20-F'); cut = riskSection20F; }
   if (ks.length < 2) return null;
   const [a, b] = await Promise.all(ks.map(f => getText(docUrl(cik, f))));
-  const now = riskSection(a), before = riskSection(b);
+  const now = cut(a), before = cut(b);
   if (now.length < 2000 || before.length < 2000) return null;
-  return { latest: ks[0].date, previous: ks[1].date, ...riskDiff(now, before) };
+  return { form: ks[0].form, latest: ks[0].date, previous: ks[1].date, ...riskDiff(now, before) };
 }
 
-/** The latest earnings press release (8-K item 2.02, exhibit 99.1), as text: { date, text } or null. */
+/** Does this 6-K exhibit read like a results release? (A 6-K carries no item codes: most are notices, not results.) Exported for tests. */
+export const looksLikeResults = t => /\b(first|second|third|fourth)[- ]quarter\b|\bfull[- ]year\b|\bfinancial results\b|\bresults for the\b|\bQ[1-4]\s+20\d\d\b/i.test(String(t).slice(0, 3000)) && /\b(revenues?|net income|net loss|earnings per share|EPS)\b/i.test(String(t).slice(0, 8000));
+/** The latest earnings press release (8-K item 2.02, exhibit 99.1; for a foreign filer the newest 6-K that reads like results), as text: { date, text } or null. */
 export async function earningsRelease(cik, list) {
   const f = (list || []).find(x => /^8-K/.test(x.form) && /2\.02/.test(x.items || '') && x.accession);
-  if (!f) return null;
+  if (!f) {
+    // foreign filers (Teva, Check Point, NICE...): the last few 6-Ks, newest first, the first whose exhibit is a results release
+    const six = (list || []).filter(x => x.form === '6-K' && x.accession).slice(0, 5);
+    const got = await Promise.all(six.map(x => exhibitText(cik, x).catch(() => null)));
+    const i = got.findIndex(t => t && looksLikeResults(t));
+    return i < 0 ? null : { form: '6-K', date: six[i].date, text: releaseText(got[i]).slice(0, 7000) };
+  }
+  const text = await exhibitText(cik, f);
+  return text ? { date: f.date, text: releaseText(text).slice(0, 7000) } : null;
+}
+async function exhibitText(cik, f) {
   const idx = await sget(`https://www.sec.gov/Archives/edgar/data/${+cik}/${f.accession.replace(/-/g, '')}/index.json`, 24 * 3600e3);
   const docs = (idx?.directory?.item || []).filter(i => /\.html?$/i.test(i.name) && !/index/i.test(i.name) && i.name !== String(f.doc).split('/').pop());
   // companies name it ex99-1.htm, ex991.htm... or after the quarter (NVIDIA: q3fy27pr.htm): fall back to the largest one
   const ex = docs.find(i => /ex-?99(\.|_|-)?0?1|ex99|exhibit99|pr\.htm/i.test(i.name))?.name || docs.sort((a, b) => (+b.size || 0) - (+a.size || 0))[0]?.name;
-  if (!ex) return null;
-  const text = await getText(docUrl(cik, f, ex));
-  return { date: f.date, text: releaseText(text).slice(0, 7000) };
+  // a 6-K with no exhibit is the notice itself
+  if (!ex) return f.form === '6-K' && f.doc ? getText(docUrl(cik, f)) : null;
+  return getText(docUrl(cik, f, ex));
 }
 /** Drop the filing's own header line ("EX-99.1 2 q3fy27pr.htm EX-99.1") from the start of an exhibit. */
 export const releaseText = t => String(t).replace(/^\s*(EX-\d+(\.\d+)?\s+\d+\s+\S+\.html?\s*(EX-\d+(\.\d+)?)?\s*)+/i, '').replace(/^\s*(Exhibit\s+99(\.\d+)?)\s*\n/i, '').trim();

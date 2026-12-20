@@ -153,9 +153,9 @@ function deskData(id, x, rep) {
   if (id === 'technical' && x.baseRate) d.baseRate = x.baseRate;
   const add = o => { for (const [k, v] of Object.entries(o)) if (v != null && !(Array.isArray(v) && !v.length)) d[k] = v; };
   if (id === 'analyst') add({ stocktwits: e.stocktwits, gdeltNewsTone7d: e.gdelt, cryptoFearGreed: e.fearGreed });
-  // the words behind the numbers (AI brains only): new risk-factor sentences since last year's 10-K, the latest earnings release
-  if (id === 'filings') add({ riskFactorChanges10K: e.riskChanges && { latest10K: e.riskChanges.latest, previous10K: e.riskChanges.previous, newSentences: e.riskChanges.addedCount, droppedSentences: e.riskChanges.removedCount, newRiskSentences: e.riskChanges.added } });
-  if (id === 'fundamental') add({ latestEarningsRelease: e.earningsRelease && { filed: e.earningsRelease.date, text: e.earningsRelease.text.slice(0, 5000) } });
+  // the words behind the numbers (AI brains only): new risk-factor sentences since last year's 10-K (20-F for a foreign filer), the latest earnings release (8-K, or a 6-K)
+  if (id === 'filings') add({ riskFactorChanges10K: e.riskChanges && { form: e.riskChanges.form || '10-K', latest10K: e.riskChanges.latest, previous10K: e.riskChanges.previous, newSentences: e.riskChanges.addedCount, droppedSentences: e.riskChanges.removedCount, newRiskSentences: e.riskChanges.added } });
+  if (id === 'fundamental') add({ latestEarningsRelease: e.earningsRelease && { form: e.earningsRelease.form || '8-K', filed: e.earningsRelease.date, text: e.earningsRelease.text.slice(0, 5000) } });
   if (id === 'filings') add({ insiderTradesForm4_90d: e.insider, yahooInsiderSummary6m: e.insights?.insider, institutions: e.insights && { pctHeld: e.insights.institutionsPct, count: e.insights.institutionCount, top: e.insights.holders }, eightKItems90d: x.sec?.filings ? eightK(x.sec.filings) : null });
   if (id === 'fundamental') add({ earningsLast4Quarters: e.insights?.earnings, estimateRevisionsThisYear: e.insights?.revisions, peers: e.peers, defiLlama: e.defi });
   if (id === 'technical') add({ weeklyLast20Closes: e.weekly?.slice(-20).map(k => +k.c.toPrecision(6)), sectorEtf: e.sector?.closes ? { etf: e.sector.etf, change3mPct: r1(change(e.sector.closes, 63)), stockChange3mPct: r1(change(x.closes, 63)) } : null, options: e.options, perpetualFutures: e.perp });
