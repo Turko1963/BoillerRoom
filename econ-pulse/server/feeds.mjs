@@ -27,15 +27,30 @@ export const FEEDS = [
   { id: 'sky',       name: 'Sky News',        lang: 'en', weight: 1,    url: 'https://feeds.skynews.com/feeds/rss/business.xml' },
   { id: 'fortune',   name: 'Fortune',         lang: 'en', weight: .9,   url: 'https://fortune.com/feed/' },
   { id: 'coindesk',  name: 'CoinDesk',        lang: 'en', weight: .9,   url: 'https://www.coindesk.com/arc/outboundfeeds/rss/' },
+  // Yahoo still publishes a feed per symbol. These two are the market's own news, not a section page.
+  { id: 'yahoo-spx', name: 'Yahoo Finance',   lang: 'en', weight: 1,    url: 'https://feeds.finance.yahoo.com/rss/2.0/headline?s=%5EGSPC&region=US&lang=en-US' },
+  { id: 'yahoo-ndx', name: 'Yahoo Finance',   lang: 'en', weight: .95,  url: 'https://feeds.finance.yahoo.com/rss/2.0/headline?s=%5EIXIC&region=US&lang=en-US' },
   // Israel
   { id: 'globes-he', name: 'גלובס',           lang: 'he', weight: 1.05, url: 'https://www.globes.co.il/webservice/rss/rssfeeder.asmx/FeederNode?iID=585' },
   { id: 'globes-en', name: 'Globes',          lang: 'en', weight: 1.05, url: 'https://www.globes.co.il/webservice/rss/rssfeeder.asmx/FeederNode?iID=1725' },
+  // Globes publishes a feed per section. Checked from the server: these answer with 15 stories each.
+  { id: 'globes-world', name: 'גלובס',        lang: 'he', weight: 1.05, url: 'https://www.globes.co.il/webservice/rss/rssfeeder.asmx/FeederNode?iID=1225' },
+  { id: 'globes-tech',  name: 'גלובס',        lang: 'he', weight: .95,  url: 'https://www.globes.co.il/webservice/rss/rssfeeder.asmx/FeederNode?iID=594' },
+  { id: 'globes-re',    name: 'גלובס',        lang: 'he', weight: .9,   url: 'https://www.globes.co.il/webservice/rss/rssfeeder.asmx/FeederNode?iID=607' },
 
   { id: 'themarker', name: 'TheMarker',       lang: 'he', weight: 1.05, url: 'https://www.themarker.com/srv/tm-all-articles' },
   { id: 'ynet',      name: 'ynet',            lang: 'he', weight: .95,  url: 'https://www.ynet.co.il/Integration/StoryRss6.xml' },
 
-  // Off: these refused the connection when this was built, so they are untested.
-  // Set enabled to true and run "npm run check" from your own server.
-  { id: 'cnbc',      name: 'CNBC',            lang: 'en', weight: 1.05, enabled: false, url: 'https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258' },
-  { id: 'calcalist', name: 'כלכליסט',         lang: 'he', weight: 1.05, enabled: false, url: 'https://www.calcalist.co.il/GeneralRSS/0,16335,L-8,00.xml' },
+  // Off: every one of these answers 403 from our server, with a browser user agent too, so it is the
+  // data-centre address they refuse, not the client. Checked 2027-01-01 from the server itself; several
+  // URLs were tried for each. They would work from a home connection, so do not switch one on from a
+  // laptop and assume it runs in production. Re-test with "npm run check" on the server, never locally.
+  { id: 'cnbc',      name: 'CNBC',            lang: 'en', weight: 1.05, enabled: false, url: 'https://www.cnbc.com/id/20910258/device/rss/rss.html' },
+  { id: 'calcalist', name: 'כלכליסט',         lang: 'he', weight: 1.05, enabled: false, url: 'https://www.calcalist.co.il/integration/StoryRss3674.xml' },
+  { id: 'bizportal', name: 'ביזפורטל',        lang: 'he', weight: 1,    enabled: false, url: 'https://www.bizportal.co.il/rss' },
+  { id: 'maariv',    name: 'מעריב',           lang: 'he', weight: .9,   enabled: false, url: 'https://www.maariv.co.il/Rss/RssFeedsAsakim' },
+  { id: 'israelhayom', name: 'ישראל היום',    lang: 'he', weight: .9,   enabled: false, url: 'https://www.israelhayom.co.il/rss.xml' },
+  // The jobs report, CPI and PPI come from here. bls.gov refuses our address too, so the calendar still
+  // carries the dates and the numbers reach us through the press (WSJ, NYT, MarketWatch) instead.
+  { id: 'bls',       name: 'US BLS',          lang: 'en', weight: 1.3, maxAgeHours: 96, enabled: false, url: 'https://www.bls.gov/feed/bls_latest.rss' },
 ];
