@@ -64,7 +64,15 @@ if (process.env.MT4_BRIDGE === 'on') {
 let econ = null;
 if (feature('econ')) {
   const { createEconPulse } = await import('../econ-pulse/server/index.mjs');
-  econ = createEconPulse();
+  const { createMarkets, LOADERS } = await import('../econ-pulse/server/markets.mjs');
+  // Tel Aviv's own index, from the Yahoo client this repo already keeps in working order. The screen's
+  // other prices come from the primary source for each (Cboe, the Treasury, the ECB, Bank of Israel).
+  const ta35 = { id: 'yahoo-ta35', name: 'Yahoo Finance', minutes: 30, load: async () => {
+    const { chart } = await import('./data/yahoo.js');
+    const { candles } = await chart('TA35.TA', '2y');
+    return { TA35: candles.filter(k => k.c > 0).map(k => [new Date(k.t).toISOString().slice(0, 10), k.c]) };
+  } };
+  econ = createEconPulse({ markets: createMarkets({ sheet: { key: process.env.GOOGLE_API_KEY, id: process.env.GOOGLE_SHEET_ID }, loaders: [...LOADERS, ta35] }) });
   econ.start().catch(e => console.warn('[econ-pulse]', e.message));
   console.log(`[econ-pulse] economy screen on at /economy (${process.env.ANTHROPIC_API_KEY ? 'Claude' : process.env.GEMINI_API_KEY ? 'Gemini' : 'no key: source headlines only'})`);
 }

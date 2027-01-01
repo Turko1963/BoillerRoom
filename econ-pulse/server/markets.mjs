@@ -62,6 +62,8 @@ export const ASSETS = {
   US10Y:  { en: 'The 10-year US yield', he: 'תשואת אג"ח ארה"ב ל-10 שנים', code: 'US 10Y', dp: 2, kind: 'yield', source: 'US Treasury', url: 'https://home.treasury.gov/', news: /10-year|treasury yield|treasur(y|ies)\b.*yield|תשואת? אג"ח/i },
   US2Y:   { en: 'The 2-year US yield', he: 'תשואת אג"ח ארה"ב לשנתיים', code: 'US 2Y', dp: 2, kind: 'yield', source: 'US Treasury', url: 'https://home.treasury.gov/', news: /\bFed\b|federal reserve|הפד\b/i },
   USDILS: { en: 'The dollar against the shekel', he: 'שער הדולר מול השקל', code: 'USD/ILS', dp: 3, source: 'Bank of Israel', url: 'https://www.boi.org.il/', news: /shekel|שקל (?:נחלש|התחזק|מול)|השקל/i },
+  // Added for BackStage: Tel Aviv's own index. Its loader is injected from server/index.js (Yahoo), not from LOADERS.
+  TA35:   { en: 'The Tel Aviv 35 index', he: 'מדד ת"א 35', code: 'TA-35', dp: 0, source: 'Yahoo Finance', url: 'https://finance.yahoo.com/quote/TA35.TA/', news: /TA-?35|tel aviv (stock )?exchange|ת"א 35|תל אביב 35|הבורסה בתל אביב/i },
   EURUSD: { en: 'The euro against the dollar', he: 'שער האירו מול הדולר', code: 'EUR/USD', dp: 4, source: 'ECB', url: 'https://www.ecb.europa.eu/', news: /\beuro\b|האירו/i },
   GBPUSD: { en: 'The pound against the dollar', he: 'שער הליש"ט מול הדולר', code: 'GBP/USD', dp: 4, source: 'ECB', url: 'https://www.ecb.europa.eu/', news: /sterling|ליש"ט|bank of england/i },
   USDJPY: { en: 'The dollar against the yen', he: 'שער הדולר מול הין', code: 'USD/JPY', dp: 2, source: 'ECB', url: 'https://www.ecb.europa.eu/', news: /\byen\b|bank of japan|היפני/i },
