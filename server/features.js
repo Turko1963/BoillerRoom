@@ -39,9 +39,7 @@ const BB_HEAD_GATE = `<link rel="stylesheet" href="/bullbear/bullbear.css?v=${V}
    The button element is already in room.html, hidden; this adds its script and shows it. */
 const EP_V = '1';
 const EP_BODY_ROOM = `<script type="module" src="/button.js?v=${EP_V}"></script>
-<script>(function(){var b=document.getElementById('econbtn');if(!b)return;b.hidden=false;
-b.style.setProperty('--epb-bg','#1b2a3f');b.style.setProperty('--epb-ink','#e8f0fb');b.style.setProperty('--epb-hot','#ffd27a');
-b.addEventListener('econ-enter',function(){try{localStorage.setItem('bsc_from_room','1')}catch(e){}})})()</script>`;
+<script src="/econ-room.js?v=${EP_V}"></script>`;
 
 /** The page as served: each feature adds its own files when its flag is on. */
 export function withFeatures(html, page) {

@@ -52,7 +52,12 @@ const ECONOMY = `<!DOCTYPE html>
 .back:hover{background:#3a1a55e6}.back:focus-visible{outline:3px solid #ffd27a;outline-offset:2px}</style>
 <script type="module" src="/econ-pulse.js"></script>
 </head>
-<body><a class="back" href="/room">&#8594;&nbsp;חזרה לחדר</a><econ-pulse idle="180" lang-mode="both"></econ-pulse></body>
+<body><a class="back" href="/room">&#8594;&nbsp;חזרה לחדר</a><econ-pulse idle="180" lang-mode="both"></econ-pulse>
+<script>
+// Over the room it sits in a frame, which has its own close button, so the link back is dropped:
+// leaving the room's page would end the session (a code opens the room for one page load only).
+(function(){if(window.top!==window.self)document.querySelector('.back').remove()})();
+</script></body>
 </html>`;
 
 /** What a round must hold before it is saved (the round contract). Returns the missing or wrong fields. */
@@ -660,10 +665,14 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
   if (econ) {
     const econHandler = (req, res, next) => Promise.resolve(econ.handler(req, res, next)).catch(next);
     const open = (req, res, next) => next();
+    // NOT pageGuard: a code opens the room for one page load, and pageGuard spends that one load.
+    // These pages only need a live session, so they check it without spending or ending anything.
+    const hasSession = (req, res, next) => (auth.session(req) ? next() : res.redirect(302, '/'));
+    const econPage = openRoom ? open : hasSession;
     app.use('/api/econ', openRoom ? open : auth.apiGuard, econHandler);
     app.use(['/econ-pulse.js', '/button.js', '/fonts'], econHandler);
-    app.get('/focus.html', openRoom ? open : auth.pageGuard, econHandler);
-    app.get(['/economy', '/economy/'], openRoom ? open : auth.pageGuard, (req, res) => {
+    app.get('/focus.html', econPage, econHandler);
+    app.get(['/economy', '/economy/'], econPage, (req, res) => {
       res.set('Cache-Control', 'private, no-store').type('html').send(ECONOMY);
     });
   }

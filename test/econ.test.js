@@ -76,6 +76,27 @@ test('without a session the data and the screen are refused', async () => {
   assert.ok(page.status === 302 || page.status === 401, `the screen needs a session (got ${page.status})`);
 });
 
+test('the economy screen does not spend the room\'s one page load', async () => {
+  // A code opens the room once (auth.js: pageGuard). Opening the economy screen must not use that up,
+  // or the room would be thrown back to the intro: the bug the owner hit on the first day.
+  const store = openStore(':memory:'), app = createApp({ store, market: demo, code: '123456', econ: fakeEcon() });
+  const srv = app.listen(0), base = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const unlock = await fetch(base + '/api/unlock', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: '123456' }) });
+    assert.equal(unlock.status, 200);
+    const cookie = unlock.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
+    const go = p => fetch(base + p, { headers: { cookie }, redirect: 'manual' });
+
+    for (let i = 0; i < 3; i++) {
+      assert.equal((await go('/economy')).status, 200, `the screen opens every time (try ${i + 1})`);
+      assert.equal((await go('/focus.html')).status, 200, 'and so does the second screen');
+      assert.equal((await go('/api/econ/feed')).status, 200, 'and its data keeps answering');
+    }
+    // the session is still whole: the room has not been opened yet, so it still opens
+    assert.equal((await go('/room')).status, 200, 'the room still opens after the economy screen');
+  } finally { srv.close(); store.close(); }
+});
+
 test('with no econ server mounted, nothing of it is served', async () => {
   const app = appWith(null);
   assert.equal((await get(app, '/economy')).status, 404);
