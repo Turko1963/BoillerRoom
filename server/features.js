@@ -35,10 +35,21 @@ const BB_BODY_ROOM = `<div id="bb-dock" class="bb-dock" aria-label="Bull vs Bear
 <script>addEventListener('load',function(){if(!window.BB_ADAPTER_OK){var d=document.getElementById('bb-dock');if(d)d.remove()}})</script>`;
 const BB_HEAD_GATE = `<link rel="stylesheet" href="/bullbear/bullbear.css?v=${V}"><script src="/bullbear/bullbear.js?v=${V}"></script><script src="/bullbear/bullbear-intro.js?v=${V}"></script>`;
 
-/** The page as served: unchanged with the flag off, the Bull vs Bear files added with it on. */
+/* ---------- Econ Pulse: the economy screen's button, in the room's header ----------
+   The button element is already in room.html, hidden; this adds its script and shows it. */
+const EP_V = '1';
+const EP_BODY_ROOM = `<script type="module" src="/button.js?v=${EP_V}"></script>
+<script>(function(){var b=document.getElementById('econbtn');if(!b)return;b.hidden=false;
+b.style.setProperty('--epb-bg','#1b2a3f');b.style.setProperty('--epb-ink','#e8f0fb');b.style.setProperty('--epb-hot','#ffd27a');
+b.addEventListener('econ-enter',function(){try{localStorage.setItem('bsc_from_room','1')}catch(e){}})})()</script>`;
+
+/** The page as served: each feature adds its own files when its flag is on. */
 export function withFeatures(html, page) {
-  if (!feature('bullbear')) return html;
-  if (page === 'room') return html.replace('</head>', BB_HEAD_ROOM + '\n</head>').replace(/<\/body>(?![\s\S]*<\/body>)/, BB_BODY_ROOM + '\n</body>');
-  if (page === 'gate') return html.replace('</head>', BB_HEAD_GATE + '\n</head>');
+  if (feature('bullbear')) {
+    if (page === 'room') html = html.replace('</head>', BB_HEAD_ROOM + '\n</head>').replace(/<\/body>(?![\s\S]*<\/body>)/, BB_BODY_ROOM + '\n</body>');
+    else if (page === 'gate') html = html.replace('</head>', BB_HEAD_GATE + '\n</head>');
+  }
+  // the economy screen's button: the room only, never the public gate
+  if (page === 'room' && feature('econ')) html = html.replace(/<\/body>(?![\s\S]*<\/body>)/, EP_BODY_ROOM + '\n</body>');
   return html;
 }

@@ -175,6 +175,16 @@ Keep that contract. If you change the shape of the round, update the frontend in
   closed BackStage trade (hourly) that the chief reads, and a weekly review on Saturday whose proposals are text only.
   `GET /api/mt4/learn`, `npm run mt4 -- learn`. `test/aiedge.test.js` (fake models).
 
+- Economy screen (Econ Pulse, added 2027-01-01): `econ-pulse/` is a separate, dependency-free Node server that ships with
+  its own screen component; it is vendored as it arrived and is not rewritten or restyled. `server/index.js` creates it
+  (`createEconPulse()`) and starts its polling; `createApp({ econ })` mounts it: `/api/econ/*` behind `apiGuard`,
+  `/economy` (our wrapper page, with a way back to the room) and `/focus.html` behind `pageGuard`, and `/econ-pulse.js`,
+  `/button.js` and `/fonts` as plain static files. It is mounted before the `/api` router so its paths are not swallowed.
+  The room's header carries `<econ-pulse-button>`; `features.js` adds its script and shows it, flag `econ` (ECON=off to
+  turn it off, or `data/features.json`). It writes each story as a Hebrew + English fact with `ANTHROPIC_API_KEY`
+  (Haiku, capped by `MAX_ITEMS_PER_DAY`); without a key it shows source headlines. Its spending is its own, not in
+  `ai_spend`. `test/econ.test.js` uses a fake handler: never let the real one poll in tests.
+
 ## Reporting to the owner (his request, 2026-12-18: "keep it this way")
 
 When the owner asks what happened (today, this morning, Wall Street), answer in Hebrew, short, in this order:

@@ -83,14 +83,16 @@ test('decide: adjust changes size, thresholds and levels; poor reward to risk be
 const climbing = (now) => Array.from({ length: 75 }, (_, i) => { const c = 100 * 1.01 ** i; return { t: now + (i - 5) * DAY, o: c / 1.01, h: c * 1.005, l: c / 1.012, c }; });
 
 test('calls are graded after their holding period, and good desks gain weight', async () => {
-  const store = openStore(':memory:'), now = Date.now();
-  const market = { history: async () => climbing(now) };
+  // inside the training period (SPLITS.calibrationFrom), so the learned weights are exercised whatever today is:
+  // only training decisions teach the weights, and that period is fixed by date and never moved.
+  const store = openStore(':memory:'), entry = Date.parse('2026-12-01T14:00:00Z'), at = new Date(entry).toISOString(), now = entry + 20 * DAY;
+  const market = { history: async () => climbing(entry) };
   const bulls = Object.fromEntries(RING.map(id => [id, { stance: id === 'risk' ? 'bear' : 'bull' }]));
-  for (let i = 0; i < 6; i++) store.saveRound({ brief: 'b' + i, mode: 'trader', tk: 'UP', call: 'Buy', conv: 70, p: 100 * 1.01 ** 5, live: true, assetClass: 'stock', R: bulls, debate: [] });
+  for (let i = 0; i < 6; i++) store.saveRound({ brief: 'b' + i, mode: 'trader', tk: 'UP', call: 'Buy', conv: 70, p: 100 * 1.01 ** 5, live: true, assetClass: 'stock', R: bulls, debate: [] }, at);
   // nothing to grade before enough sessions have passed
-  const early = await evaluate({ store, market: { history: async () => climbing(now).slice(0, 8) } });
+  const early = await evaluate({ store, market: { history: async () => climbing(entry).slice(0, 8) }, now });
   assert.equal(early.graded, 0);
-  const r = await evaluate({ store, market });
+  const r = await evaluate({ store, market, now });
   assert.equal(r.graded, 6);
   const sb = scoreboard(store);
   assert.equal(sb.calls.graded, 6);

@@ -10,6 +10,7 @@ import { scan, settingsOf } from './engine/scanner.js';
 import { openScan } from './engine/scanplus.js';
 import { gradeReviews } from './engine/scanreview.js';
 import { listUniverses, universeFor } from './universes/index.js';
+import { feature } from './features.js';
 import { existsSync } from 'node:fs';
 
 // Optional .env file (see .env.example). Real environment variables win.
@@ -57,7 +58,17 @@ if (process.env.MT4_BRIDGE === 'on') {
       if (ids.length) console.log(`[auto] owner decision applied: ${ids.join(', ')}; automatic trading ${store.setting('auto')?.on ? 'ON' : 'off'}`); }
     console.log(`[mt4] bridge on; live execution ${store.setting('mt4.live')?.on ? 'ON' : 'off'}; kill switch ${store.setting('mt4.kill')?.on ? 'ON' : 'off'}`); }
 }
-const app = createApp({ store, market, broker, mt4 });
+// The economy screen (Econ Pulse): its own dependency-free server, mounted inside ours. On unless ECON=off.
+// It polls the news feeds and market sources every few minutes and, with ANTHROPIC_API_KEY set, writes each
+// story as a short fact in Hebrew and English with the cheapest model. MAX_ITEMS_PER_DAY caps what that costs.
+let econ = null;
+if (feature('econ')) {
+  const { createEconPulse } = await import('../econ-pulse/server/index.mjs');
+  econ = createEconPulse();
+  econ.start().catch(e => console.warn('[econ-pulse]', e.message));
+  console.log(`[econ-pulse] economy screen on at /economy (${process.env.ANTHROPIC_API_KEY ? 'Claude' : process.env.GEMINI_API_KEY ? 'Gemini' : 'no key: source headlines only'})`);
+}
+const app = createApp({ store, market, broker, mt4, econ });
 // the MT4 position manager (EA 1.07): every 5 minutes, the plan's protective moves for BackStage's open positions
 if (mt4 && market.history) {
   const { planFor } = await import('./engine/mt4manage.js');

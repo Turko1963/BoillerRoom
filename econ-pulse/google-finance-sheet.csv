@@ -1,0 +1,18 @@
+﻿ticker,name_en,name_he,price,change_pct,high_52w,low_52w,decimals
+NASDAQ:QQQ,Nasdaq 100 fund QQQ,"קרן נאסד""ק 100 (QQQ)","=GOOGLEFINANCE($A2,""price"")","=GOOGLEFINANCE($A2,""changepct"")","=GOOGLEFINANCE($A2,""high52"")","=GOOGLEFINANCE($A2,""low52"")",2
+NYSEARCA:DIA,Dow Jones fund DIA,קרן דאו ג'ונס (DIA),"=GOOGLEFINANCE($A3,""price"")","=GOOGLEFINANCE($A3,""changepct"")","=GOOGLEFINANCE($A3,""high52"")","=GOOGLEFINANCE($A3,""low52"")",2
+NYSEARCA:IWM,US small caps fund IWM,"קרן מניות קטנות בארה""ב (IWM)","=GOOGLEFINANCE($A4,""price"")","=GOOGLEFINANCE($A4,""changepct"")","=GOOGLEFINANCE($A4,""high52"")","=GOOGLEFINANCE($A4,""low52"")",2
+NYSEARCA:EIS,Israel stocks fund EIS,קרן מניות ישראל (EIS),"=GOOGLEFINANCE($A5,""price"")","=GOOGLEFINANCE($A5,""changepct"")","=GOOGLEFINANCE($A5,""high52"")","=GOOGLEFINANCE($A5,""low52"")",2
+NYSEARCA:GLD,Gold fund GLD,קרן הזהב (GLD),"=GOOGLEFINANCE($A6,""price"")","=GOOGLEFINANCE($A6,""changepct"")","=GOOGLEFINANCE($A6,""high52"")","=GOOGLEFINANCE($A6,""low52"")",2
+NYSEARCA:SLV,Silver fund SLV,קרן הכסף (SLV),"=GOOGLEFINANCE($A7,""price"")","=GOOGLEFINANCE($A7,""changepct"")","=GOOGLEFINANCE($A7,""high52"")","=GOOGLEFINANCE($A7,""low52"")",2
+NYSEARCA:USO,Oil fund USO,קרן הנפט (USO),"=GOOGLEFINANCE($A8,""price"")","=GOOGLEFINANCE($A8,""changepct"")","=GOOGLEFINANCE($A8,""high52"")","=GOOGLEFINANCE($A8,""low52"")",2
+NASDAQ:NVDA,Nvidia,אנבידיה,"=GOOGLEFINANCE($A9,""price"")","=GOOGLEFINANCE($A9,""changepct"")","=GOOGLEFINANCE($A9,""high52"")","=GOOGLEFINANCE($A9,""low52"")",2
+NASDAQ:AAPL,Apple,אפל,"=GOOGLEFINANCE($A10,""price"")","=GOOGLEFINANCE($A10,""changepct"")","=GOOGLEFINANCE($A10,""high52"")","=GOOGLEFINANCE($A10,""low52"")",2
+NASDAQ:MSFT,Microsoft,מיקרוסופט,"=GOOGLEFINANCE($A11,""price"")","=GOOGLEFINANCE($A11,""changepct"")","=GOOGLEFINANCE($A11,""high52"")","=GOOGLEFINANCE($A11,""low52"")",2
+NASDAQ:GOOGL,Alphabet,אלפאבית,"=GOOGLEFINANCE($A12,""price"")","=GOOGLEFINANCE($A12,""changepct"")","=GOOGLEFINANCE($A12,""high52"")","=GOOGLEFINANCE($A12,""low52"")",2
+NASDAQ:AMZN,Amazon,אמזון,"=GOOGLEFINANCE($A13,""price"")","=GOOGLEFINANCE($A13,""changepct"")","=GOOGLEFINANCE($A13,""high52"")","=GOOGLEFINANCE($A13,""low52"")",2
+NASDAQ:META,Meta,מטא,"=GOOGLEFINANCE($A14,""price"")","=GOOGLEFINANCE($A14,""changepct"")","=GOOGLEFINANCE($A14,""high52"")","=GOOGLEFINANCE($A14,""low52"")",2
+NASDAQ:TSLA,Tesla,טסלה,"=GOOGLEFINANCE($A15,""price"")","=GOOGLEFINANCE($A15,""changepct"")","=GOOGLEFINANCE($A15,""high52"")","=GOOGLEFINANCE($A15,""low52"")",2
+NYSE:JPM,JPMorgan,ג'יי.פי מורגן,"=GOOGLEFINANCE($A16,""price"")","=GOOGLEFINANCE($A16,""changepct"")","=GOOGLEFINANCE($A16,""high52"")","=GOOGLEFINANCE($A16,""low52"")",2
+NYSE:TEVA,Teva,טבע,"=GOOGLEFINANCE($A17,""price"")","=GOOGLEFINANCE($A17,""changepct"")","=GOOGLEFINANCE($A17,""high52"")","=GOOGLEFINANCE($A17,""low52"")",2
+NASDAQ:CHKP,Check Point,צ'ק פוינט,"=GOOGLEFINANCE($A18,""price"")","=GOOGLEFINANCE($A18,""changepct"")","=GOOGLEFINANCE($A18,""high52"")","=GOOGLEFINANCE($A18,""low52"")",2

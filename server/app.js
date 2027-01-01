@@ -40,6 +40,20 @@ const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 // The room is served only behind a session, so it lives outside public/.
 const ROOM = join(dirname(fileURLToPath(import.meta.url)), 'views', 'room.html');
 const TICKER = /^[A-Z0-9^][A-Z0-9.\-]{0,9}$/;
+// The economy screen at /economy: the Econ Pulse component as it ships, plus a way back to the room.
+const ECONOMY = `<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>עדכוני כלכלה | Economic updates</title>
+<style>html{background:#1d0b2b}body{margin:0}
+.back{position:fixed;top:14px;inset-inline-start:14px;z-index:9;display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:8px 17px;border-radius:24px;border:1px solid #ffffff2b;background:#2a1140d9;color:#f6effa;font:600 15px/1.2 system-ui,-apple-system,sans-serif;text-decoration:none;-webkit-backdrop-filter:blur(7px);backdrop-filter:blur(7px)}
+.back:hover{background:#3a1a55e6}.back:focus-visible{outline:3px solid #ffd27a;outline-offset:2px}</style>
+<script type="module" src="/econ-pulse.js"></script>
+</head>
+<body><a class="back" href="/room">&#8594;&nbsp;חזרה לחדר</a><econ-pulse idle="180" lang-mode="both"></econ-pulse></body>
+</html>`;
 
 /** What a round must hold before it is saved (the round contract). Returns the missing or wrong fields. */
 export function roundGaps(c) {
@@ -83,7 +97,7 @@ function passwordGate(password) {
  * code: the members' six digit code (ACCESS_CODE). openRoom: tests only, skips the session check.
  * password: optional HTTP Basic Auth in front of everything (ACCESS_PASSWORD), the older lock.
  */
-export function createApp({ store, market, password = process.env.ACCESS_PASSWORD, code, openRoom = false, watch = null, crowdSources = null, broker = null, translator = undefined, mt4 = null, reviewAsk = null }) {
+export function createApp({ store, market, password = process.env.ACCESS_PASSWORD, code, openRoom = false, watch = null, crowdSources = null, broker = null, translator = undefined, mt4 = null, reviewAsk = null, econ = null }) {
   // Hebrew: the model that translates a round's text (Claude, else Gemini); tests pass a fake, null means none
   const tr = translator !== undefined ? translator : claudeAi.ready() ? claudeAi.ask : geminiAi.ready() ? geminiAi.ask : null;
   const toLang = (obj, lang) => (lang === 'he' ? translateRound(obj, { lang, ask: tr, cache: store.translations, log: m => console.warn(m) }) : obj);
@@ -637,6 +651,23 @@ export function createApp({ store, market, password = process.env.ACCESS_PASSWOR
   api.get('/broker/log', brk, (req, res) => res.set('Cache-Control', 'no-store').json({ log: broker.log(Math.max(0, +req.query.since || 0)) }));
 
   api.use((req, res) => res.status(404).json({ error: 'Not found' }));
+
+  /* ---------- Econ Pulse: the economy screen, its own small server mounted beside ours ----------
+     Mounted before the /api router so /api/econ/* is not swallowed by it. Its data needs a session
+     like the rest of the API, /economy and /focus.html like any page; the widget script and the
+     fonts are plain static files, so the room and the button can load them. The screen itself is
+     unchanged: /economy is our own wrapper around its component, with a way back to the room. */
+  if (econ) {
+    const econHandler = (req, res, next) => Promise.resolve(econ.handler(req, res, next)).catch(next);
+    const open = (req, res, next) => next();
+    app.use('/api/econ', openRoom ? open : auth.apiGuard, econHandler);
+    app.use(['/econ-pulse.js', '/button.js', '/fonts'], econHandler);
+    app.get('/focus.html', openRoom ? open : auth.pageGuard, econHandler);
+    app.get(['/economy', '/economy/'], openRoom ? open : auth.pageGuard, (req, res) => {
+      res.set('Cache-Control', 'private, no-store').type('html').send(ECONOMY);
+    });
+  }
+
   app.use('/api', api);
 
   // the room itself, only with a session; never cached by the browser or a proxy

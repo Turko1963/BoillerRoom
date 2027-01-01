@@ -4,3 +4,7 @@ node_modules/
 *.db
 *.db-wal
 *.db-shm
+
+# Econ Pulse: its cache and keys stay out of git
+econ-pulse/data/cache.json*
+econ-pulse/.env

@@ -345,8 +345,9 @@ export function openStore(path) {
   });
 
   return {
-    saveRound(c) {
-      const id = randomUUID(), createdAt = new Date().toISOString();
+    // createdAt is passed only by tests that must sit in a known period (see SPLITS); normally it is now
+    saveRound(c, at) {
+      const id = randomUUID(), createdAt = at || new Date().toISOString();
       q.insRound.run(id, createdAt, c.brief, c.mode, c.tk || '', c.call, c.conv, JSON.stringify(c));
       return { id, createdAt };
     },

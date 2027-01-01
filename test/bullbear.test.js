@@ -24,6 +24,7 @@ async function serve() {
 
 test('flag off: both pages are exactly as before', async () => {
   process.env.BULLBEAR = 'off';
+  process.env.ECON = 'off'; // the other page feature, tested in econ.test.js
   const s = await serve();
   try {
     assert.equal(await s.page('/'), GATE);
@@ -33,6 +34,7 @@ test('flag off: both pages are exactly as before', async () => {
 
 test('flag on: the component and adapters are added, nothing else changes', async () => {
   process.env.BULLBEAR = 'on';
+  process.env.ECON = 'off'; // the other page feature, tested in econ.test.js
   const s = await serve();
   try {
     const gate = await s.page('/'), room = await s.page('/room');
